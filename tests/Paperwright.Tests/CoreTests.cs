@@ -216,7 +216,7 @@ public sealed class CoreTests : IDisposable
             Assert.Equal(left ? 200 : 100, left ? p.X + p.Width : p.X, 6);
             Assert.Equal(top ? 250 : 200, top ? p.Y + p.Height : p.Y, 6);
             Assert.True(p.X >= -1e-9 && p.Y >= -1e-9 && p.X + p.Width <= 400 + 1e-9 && p.Y + p.Height <= 600 + 1e-9);
-            Assert.True(p.Width >= Placement.MinimumWidth);
+            Assert.True(p.Width >= p.Content.MinimumWidth);
         }
     }
 
@@ -268,5 +268,65 @@ public sealed class CoreTests : IDisposable
         var files = new RecentFiles(path).Files;
         Assert.Equal(8, files.Count);
         Assert.Equal(["FILE9.pdf", "file11.pdf", "file10.pdf", "file8.pdf"], files.Take(4));
+    }
+
+    [Fact]
+    public void Text_keeps_its_corner_and_size_when_it_changes()
+    {
+        var size = new PageSize(600, 800);
+        var first = new Placement(Guid.NewGuid(), 0, 50, 60, 1, 1, new StampText("", Ink.Black)).WithText(new StampText("Hello", Ink.Black), 11, size);
+        Assert.Equal(11, first.FontSize!.Value, 6);
+        Assert.Equal(11 * 1.15, first.Height, 6);
+        var longer = first.WithText(new StampText("Hello there\nand more", Ink.Black), 11, size);
+        Assert.Equal((50, 60), (Math.Round(longer.X, 6), Math.Round(longer.Y, 6)));
+        Assert.Equal(first.Height * 2, longer.Height, 6);
+        var turned = first.Turned(90, size);
+        var (x, y) = turned.PointAt(0, 0);
+        var (newX, newY) = turned.WithText(new StampText("Something longer", Ink.Black), 14, size).PointAt(0, 0);
+        Assert.Equal((Math.Round(x, 6), Math.Round(y, 6)), (Math.Round(newX, 6), Math.Round(newY, 6)));
+    }
+
+    [Fact]
+    public void Text_is_wrapped_and_cleaned()
+    {
+        Assert.Equal("one two\nthree", StampText.Wrap("one two three", 10, 45));
+        Assert.Equal("short\n\nlines", StampText.Wrap("short\n\nlines", 10, 500));
+        Assert.All(StampText.Wrap("Donaudampfschifffahrt", 10, 40).Split('\n'), line => Assert.True(new StampText(line, Ink.Black).AspectRatio * 11.5 <= 40.01));
+        Assert.Equal("Città €\nb", StampText.Clean("Città €😀漢\r\nb", out var missing));
+        Assert.Equal("😀漢", missing);
+    }
+
+    [Theory]
+    [InlineData(595, 842, 0, 0.96)] // A4 on A4, made a little smaller for the edges that the printer cannot reach.
+    [InlineData(842, 595, 1, 0.96)] // Lying pages are turned.
+    [InlineData(300, 400, 0, 1.0)]
+    [InlineData(2384, 3370, 0, 0.24)]
+    public void Printed_page_fits_the_paper(double width, double height, int turns, double scale)
+    {
+        var paper = new Paper(4960, 7016, 100, 100, 4760, 6816, 600, 600);
+        var layout = PrintLayout.Fit(new PageSize(width, height), paper);
+        Assert.Equal(turns, layout.QuarterTurns);
+        Assert.Equal(scale, layout.Width / 600.0 * 72 / (turns == 0 ? width : height), 1.5e-2);
+        Assert.Equal(width / height, turns == 0 ? (double)layout.Width / layout.Height : (double)layout.Height / layout.Width, 2e-3);
+        Assert.InRange(layout.X, 0, 4760 - layout.Width);
+        Assert.InRange(layout.Y, 0, 6816 - layout.Height);
+        Assert.InRange(layout.X + layout.Width / 2 + 100, 2479, 2481); // In the middle of the sheet.
+    }
+
+    [Fact]
+    public void Form_values_are_undone_and_only_count_as_changes_when_they_differ()
+    {
+        using var session = new SigningSession(Samples.Path("fields.pdf"));
+        session.Fill("Name", new FieldValue(0, 0, "", false));
+        Assert.False(session.CanUndo);
+        session.Fill("Name", new FieldValue(0, 0, "Ada", false));
+        Assert.True(session.IsDirty);
+        Assert.Equal("fields-filled.pdf", session.SuggestedName);
+        session.Fill("Name", new FieldValue(0, 0, "", false));
+        Assert.False(session.IsDirty);
+        session.Undo();
+        Assert.Equal("Ada", session.Fields["Name"].Text);
+        session.Undo();
+        Assert.Empty(session.Fields);
     }
 }

@@ -1,18 +1,30 @@
+using System.Collections.Immutable;
+
 namespace Paperwright.Core;
 
-/// <summary>One open PDF, the images placed on it, and the undo history.</summary>
+/// <summary>One open PDF, what was placed on it and filled in, and the undo history.</summary>
 public sealed class SigningSession : IDisposable
 {
-    private readonly Stack<IReadOnlyList<Placement>> _undo = [], _redo = [];
-    private IReadOnlyList<Placement> _saved = [];
+    private sealed record State(IReadOnlyList<Placement> Placements, ImmutableDictionary<string, FieldValue> Fields)
+    {
+        public bool IsSameAs(State other) => ReferenceEquals(this, other)
+            || Placements.SequenceEqual(other.Placements) && Fields.Count == other.Fields.Count && Fields.All(other.Fields.Contains);
+    }
+
+    private readonly Stack<State> _undo = [], _redo = [];
+    private State _current = new([], ImmutableDictionary<string, FieldValue>.Empty), _saved;
+
+    private readonly string? _password;
 
     public PdfFile Pdf { get; }
     public string SourcePath { get; }
     /// <summary>Where the signed copy was saved, once it has been.</summary>
     public string? OutputPath { get; private set; }
-    public IReadOnlyList<Placement> Placements { get; private set; } = [];
+    public IReadOnlyList<Placement> Placements => _current.Placements;
+    /// <summary>The form fields that were filled in or changed here, by name.</summary>
+    public IReadOnlyDictionary<string, FieldValue> Fields => _current.Fields;
 
-    public bool IsDirty => !Placements.SequenceEqual(_saved);
+    public bool IsDirty => !_current.IsSameAs(_saved);
     public bool CanUndo => _undo.Count > 0;
     public bool CanRedo => _redo.Count > 0;
 
@@ -20,18 +32,30 @@ public sealed class SigningSession : IDisposable
 
     public SigningSession(string path, string? password = null)
     {
+        _saved = _current;
         SourcePath = Path.GetFullPath(path);
+        _password = password;
         Pdf = new PdfFile(File.ReadAllBytes(path), password);
     }
 
     public Placement? Find(Guid id) => Placements.FirstOrDefault(p => p.Id == id);
 
     /// <summary>Puts back what was on the pages when the app last stopped unexpectedly.</summary>
-    public void Restore(IEnumerable<Placement> placements) => Commit([.. placements.Where(p => p.Page >= 0 && p.Page < Pdf.Pages.Count)]);
+    public void Restore(IEnumerable<Placement> placements, IReadOnlyDictionary<string, FieldValue>? fields = null) =>
+        Commit(new State([.. placements.Where(p => p.Page >= 0 && p.Page < Pdf.Pages.Count)], (fields ?? new Dictionary<string, FieldValue>()).ToImmutableDictionary()));
+
+    /// <summary>Fills in a form field. When it is as it was in the file, nothing needs to be saved for it.</summary>
+    public void Fill(string name, FieldValue value)
+    {
+        if (Fields.TryGetValue(name, out var now) && now == value) return;
+        var same = Pdf.FieldsOn(value.Page).FirstOrDefault(f => f.Name == name && f.Index == value.Index)?.Value == value;
+        if (same && now is null) return;
+        Commit(_current with { Fields = same ? _current.Fields.Remove(name) : _current.Fields.SetItem(name, value) });
+    }
 
     public void Add(Placement placement) => Commit([.. Placements, placement]);
 
-    /// <summary>Repeats an image at the same place on all other pages, as one step to undo.</summary>
+    /// <summary>Repeats something at the same place on all other pages, as one step to undo.</summary>
     /// <returns>How many copies were added. Pages that already have it there are left alone.</returns>
     public int RepeatOnEveryPage(Placement placement)
     {
@@ -51,33 +75,47 @@ public sealed class SigningSession : IDisposable
             Commit([.. Placements.Select(p => p.Id == placement.Id ? placement : p)]);
     }
 
-    private void Commit(IReadOnlyList<Placement> placements)
+    private void Commit(IReadOnlyList<Placement> placements) => Commit(_current with { Placements = placements });
+
+    private void Commit(State state)
     {
-        _undo.Push(Placements);
+        _undo.Push(_current);
         _redo.Clear();
-        Placements = placements;
+        _current = state;
         Changed?.Invoke();
     }
 
     public void Undo() => Step(_undo, _redo);
     public void Redo() => Step(_redo, _undo);
 
-    private void Step(Stack<IReadOnlyList<Placement>> from, Stack<IReadOnlyList<Placement>> to)
+    private void Step(Stack<State> from, Stack<State> to)
     {
         if (from.Count == 0) return;
-        to.Push(Placements);
-        Placements = from.Pop();
+        to.Push(_current);
+        _current = from.Pop();
         Changed?.Invoke();
     }
 
-    public string SuggestedName => Path.GetFileNameWithoutExtension(SourcePath) + "-signed.pdf";
+    public bool IsPlain => Placements.Count + Fields.Count == 0;
+    /// <summary>Opens a result of <see cref="ComposeAsync"/>, which needs the same password as the original.</summary>
+    public PdfFile OpenComposed(byte[] bytes) => new(bytes, _password);
 
-    /// <summary>Writes the signed PDF. The images stay movable here, and a later save starts again from the original.</summary>
+    /// <summary>The PDF as it is on the screen now, including what is not saved.</summary>
+    public Task<byte[]> ComposeAsync()
+    {
+        var state = _current;
+        return Task.Run(() => Pdf.Compose(state.Placements, state.Fields));
+    }
+
+    public string SuggestedName => Path.GetFileNameWithoutExtension(SourcePath) + (Placements.Any(p => p.Content is StampImage) ? "-signed.pdf" : "-filled.pdf");
+
+    /// <summary>Writes the changed PDF. Everything stays movable here, and a later save starts again from the original.</summary>
     public async Task SaveAsync(string path)
     {
-        var placements = Placements;
-        await Task.Run(() => AtomicFile.Write(path, Pdf.Compose(placements)));
-        _saved = placements;
+        var state = _current;
+        var bytes = await ComposeAsync();
+        await Task.Run(() => AtomicFile.Write(path, bytes));
+        _saved = state;
         OutputPath = path;
         Changed?.Invoke();
     }

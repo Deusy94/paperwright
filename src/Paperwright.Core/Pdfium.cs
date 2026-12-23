@@ -16,14 +16,19 @@ internal static unsafe partial class Pdfium
     public const int ErrorPassword = 4;
     public const int ErrorSecurity = 5;
     public const int BitmapBgrx = 3, BitmapBgra = 4;
-    public const int RenderAnnotations = 0x01;
-    public const int ObjectImage = 3;
+    public const int RenderAnnotations = 0x01, RenderForPrinting = 0x800;
+    public const int ObjectText = 1, ObjectPath = 2, ObjectImage = 3;
     public const int AnnotationLink = 2, AnnotationStamp = 13, AnnotationPopup = 16, AnnotationWidget = 20;
+    public const int AnnotationHidden = 1 << 1, AnnotationNoView = 1 << 5;
     public const int AnnotationPrint = 1 << 2, AnnotationReadOnly = 1 << 6, AnnotationLocked = 1 << 7;
     /// <summary>More than the size of PDFium's FPDF_FORMFILLINFO, which is all zero here apart from its version: no callbacks.</summary>
     public const int FormInfoSize = 512;
     public const uint SaveIncremental = 1, SaveFull = 2;
-    public const uint PermissionModify = 1 << 3;
+    public const uint PermissionPrint = 1 << 2, PermissionModify = 1 << 3, PermissionAnnotate = 1 << 5, PermissionFillForms = 1 << 8;
+    public const int FormXfa = 2;
+    public const int FieldCheckBox = 2, FieldRadio = 3, FieldDropDown = 4, FieldList = 5, FieldText = 6;
+    public const int FlagReadOnly = 1, FlagMultiline = 1 << 12, FlagPassword = 1 << 13, FlagNoToggle = 1 << 14, FlagEditable = 1 << 18, FlagFile = 1 << 20, FlagManyChoices = 1 << 21;
+    public const int ScriptCalculate = 15;
 
     [StructLayout(LayoutKind.Sequential)]
     public struct Size { public float Width, Height; }
@@ -96,11 +101,56 @@ internal static unsafe partial class Pdfium
     [LibraryImport(Lib)]
     public static partial void FPDF_FFLDraw(nint form, nint bitmap, nint page, int startX, int startY, int sizeX, int sizeY, int rotate, int flags);
 
+    [LibraryImport(Lib)] public static partial int FPDFAnnot_GetFlags(nint annotation);
+    [LibraryImport(Lib)] public static partial int FPDFAnnot_GetFormFieldType(nint form, nint annotation);
+    [LibraryImport(Lib)] public static partial int FPDFAnnot_GetFormFieldFlags(nint form, nint annotation);
+    [LibraryImport(Lib)] public static partial int FPDFAnnot_GetOptionCount(nint form, nint annotation);
+    [LibraryImport(Lib)] public static partial int FPDFAnnot_IsOptionSelected(nint form, nint annotation, int index);
+    [LibraryImport(Lib)] public static partial int FPDFAnnot_GetFontSize(nint form, nint annotation, float* size);
+    [LibraryImport(Lib, StringMarshalling = StringMarshalling.Utf8)]
+    public static partial int FPDFAnnot_GetNumberValue(nint annotation, string key, float* value);
+    [LibraryImport(Lib, StringMarshalling = StringMarshalling.Utf8)]
+    private static partial CULong FPDFAnnot_GetStringValue(nint annotation, string key, char* buffer, CULong size);
+    [LibraryImport(Lib)] private static partial CULong FPDFAnnot_GetFormFieldName(nint form, nint annotation, char* buffer, CULong size);
+    [LibraryImport(Lib)] private static partial CULong FPDFAnnot_GetFormFieldValue(nint form, nint annotation, char* buffer, CULong size);
+    [LibraryImport(Lib)] private static partial CULong FPDFAnnot_GetOptionLabel(nint form, nint annotation, int index, char* buffer, CULong size);
+    [LibraryImport(Lib)]
+    private static partial CULong FPDFAnnot_GetFormAdditionalActionJavaScript(nint form, nint annotation, int kind, char* buffer, CULong size);
+
+    [LibraryImport(Lib)] public static partial void FORM_OnAfterLoadPage(nint page, nint form);
+    [LibraryImport(Lib)] public static partial void FORM_OnBeforeClosePage(nint page, nint form);
+    [LibraryImport(Lib)] public static partial int FORM_SetFocusedAnnot(nint form, nint annotation);
+    [LibraryImport(Lib)] public static partial int FORM_ForceToKillFocus(nint form);
+    [LibraryImport(Lib)] public static partial int FORM_SelectAllText(nint form, nint page);
+    [LibraryImport(Lib, StringMarshalling = StringMarshalling.Utf16)]
+    public static partial void FORM_ReplaceSelection(nint form, nint page, string text);
+    [LibraryImport(Lib)] public static partial int FORM_SetIndexSelected(nint form, nint page, int index, int selected);
+    [LibraryImport(Lib)] public static partial int FORM_OnChar(nint form, nint page, int character, int modifier);
+    [LibraryImport(Lib)] public static partial int FORM_OnLButtonDown(nint form, nint page, int modifier, double x, double y);
+    [LibraryImport(Lib)] public static partial int FORM_OnLButtonUp(nint form, nint page, int modifier, double x, double y);
+
+    public static string ReadName(nint form, nint annotation) => Text((buffer, size) => FPDFAnnot_GetFormFieldName(form, annotation, (char*)buffer, size));
+    public static string ReadText(nint form, nint annotation) => Text((buffer, size) => FPDFAnnot_GetFormFieldValue(form, annotation, (char*)buffer, size));
+    public static string OptionLabel(nint form, nint annotation, int index) => Text((buffer, size) => FPDFAnnot_GetOptionLabel(form, annotation, index, (char*)buffer, size));
+    public static string ReadValue(nint annotation, string key) => Text((buffer, size) => FPDFAnnot_GetStringValue(annotation, key, (char*)buffer, size));
+    public static bool HasScript(nint form, nint annotation, int kind) =>
+        Text((buffer, size) => FPDFAnnot_GetFormAdditionalActionJavaScript(form, annotation, kind, (char*)buffer, size)).Length > 0;
+
+    /// <summary>Asks for the length in bytes, including two zeros at the end, and then for the text itself.</summary>
+    private static string Text(Func<nint, CULong, CULong> read)
+    {
+        var length = (int)read(0, new CULong(0)).Value;
+        if (length <= 2) return "";
+        var text = new char[length / 2];
+        fixed (char* buffer = text) read((nint)buffer, new CULong((uint)length));
+        return new string(text, 0, text.Length - 1);
+    }
+
     [LibraryImport(Lib)] private static partial int FPDF_SaveAsCopy(nint document, FileWrite* writer, CULong flags);
 
     public static int LastError => (int)FPDF_GetLastError().Value;
 
-    public static bool MayModify(nint document) => ((uint)FPDF_GetDocPermissions(document).Value & PermissionModify) != 0;
+    public static bool Allows(nint document, uint permissions) => ((uint)FPDF_GetDocPermissions(document).Value & permissions) != 0;
 
     public static byte[]? Save(nint document, uint flags)
     {

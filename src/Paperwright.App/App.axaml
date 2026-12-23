@@ -19,6 +19,11 @@
     <StreamGeometry x:Key="IconPlus">M5,12 L19,12 M12,5 L12,19</StreamGeometry>
     <StreamGeometry x:Key="IconMore">M5,12 L5.1,12 M12,12 L12.1,12 M19,12 L19.1,12</StreamGeometry>
     <StreamGeometry x:Key="IconDown">M7,10 L12,15 L17,10</StreamGeometry>
+    <StreamGeometry x:Key="IconPrint">M7,9 L7,4 L17,4 L17,9 M7,17 L4,17 L4,9 L20,9 L20,17 L17,17 M7,14 L17,14 L17,20 L7,20 Z</StreamGeometry>
+    <StreamGeometry x:Key="IconText">M6,8 L6,5 L18,5 L18,8 M12,5 L12,19 M9,19 L15,19</StreamGeometry>
+    <StreamGeometry x:Key="IconDate">M4,6 L20,6 L20,20 L4,20 Z M4,10.5 L20,10.5 M8,3.5 L8,7 M16,3.5 L16,7</StreamGeometry>
+    <StreamGeometry x:Key="IconTick">M5,13 L10,18 L19,6</StreamGeometry>
+    <StreamGeometry x:Key="IconCross">M6,6 L18,18 M18,6 L6,18</StreamGeometry>
     <DrawingBrush x:Key="Checker" TileMode="Tile" DestinationRect="0,0,16,16">
       <DrawingBrush.Drawing>
         <DrawingGroup>
@@ -56,6 +61,11 @@
       <Setter Property="VerticalContentAlignment" Value="Center" />
       <Setter Property="HorizontalContentAlignment" Value="Center" />
     </Style>
+    <Style Selector="Button.pad">
+      <Setter Property="Height" Value="50" />
+      <Setter Property="Padding" Value="2,0" />
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+    </Style>
     <Style Selector="Button.tool:disabled /template/ ContentPresenter">
       <Setter Property="Background" Value="Transparent" />
     </Style>
@@ -82,6 +92,21 @@
     </Style>
     <Style Selector="Button.plain:pointerover /template/ ContentPresenter, Button.tool:pointerover /template/ ContentPresenter">
       <Setter Property="Background" Value="{StaticResource Tint}" />
+    </Style>
+    <Style Selector="Button.swatch">
+      <Setter Property="Width" Value="26" />
+      <Setter Property="Height" Value="26" />
+      <Setter Property="Padding" Value="3" />
+      <Setter Property="CornerRadius" Value="13" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="2" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+      <Setter Property="VerticalContentAlignment" Value="Stretch" />
+    </Style>
+    <Style Selector="Button.swatch.chosen /template/ ContentPresenter">
+      <Setter Property="BorderBrush" Value="{StaticResource Ink}" />
+      <Setter Property="Background" Value="Transparent" />
     </Style>
     <Style Selector="Button.primary:disabled /template/ ContentPresenter">
       <Setter Property="Background" Value="#DDE4E8" />

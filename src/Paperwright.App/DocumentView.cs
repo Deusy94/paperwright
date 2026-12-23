@@ -1,4 +1,5 @@
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Media;
@@ -10,9 +11,13 @@ using Paperwright.Core;
 
 namespace Paperwright.App;
 
-/// <summary>Draws the pages of a document one above the other, and lets the user place, move and resize images on them.</summary>
-/// <remarks>Sits inside a ScrollViewer. Only pages near the visible area are drawn.</remarks>
-public sealed class DocumentView : Control
+/// <summary>What follows the pointer until it is put on a page.</summary>
+/// <param name="Content">Null for text that is still to be typed.</param>
+public sealed record PlacingItem(Stamp? Content, double Width, string Name);
+
+/// <summary>Draws the pages of a document one above the other, and lets the user put things on them and fill in forms.</summary>
+/// <remarks>The form fields and typing are in DocumentView.Editing.cs. Sits inside a ScrollViewer. Only pages near the visible area are drawn.</remarks>
+public sealed partial class DocumentView : Decorator
 {
     private const double Gap = 20, Margins = 28, HandleSize = 10, HandleReach = 11, TurnHandleDistance = 26;
     private const double PointsToPixels = 96.0 / 72.0;
@@ -24,13 +29,15 @@ public sealed class DocumentView : Control
     private static readonly Pen SelectionPen = new(Accent, 1.5);
     private static readonly Pen HoverPen = new(Accent, 1, new DashStyle([4, 3], 0));
 
-    private sealed record RenderedPage(Bitmap Bitmap, int PixelWidth);
+    /// <param name="Version">Goes up when form values change.</param>
+    private sealed record RenderedPage(Bitmap Bitmap, int PixelWidth, int Version, IReadOnlyList<Field> Fields);
     private enum DragKind { Move, Resize, Turn }
     private sealed record Drag(DragKind Kind, Placement Start, Point From, bool Left = false, bool Top = false);
 
     private readonly Dictionary<int, RenderedPage> _rendered = [];
     private readonly HashSet<int> _rendering = [];
     private readonly Dictionary<string, Bitmap> _images = [];
+    private readonly Dictionary<Outlined, Geometry> _outlines = [];
     private double[] _tops = [];
     private double _widest;
     private Drag? _drag;
@@ -42,14 +49,14 @@ public sealed class DocumentView : Control
     {
         Focusable = true;
         ClipToBounds = true;
+        Child = _overlay;
         EffectiveViewportChanged += (_, _) => InvalidateVisual();
     }
 
     public SigningSession? Session { get; private set; }
     public double Zoom { get; private set; } = 1;
 
-    /// <summary>The library image that follows the pointer until it is put on a page.</summary>
-    public LibraryItem? Placing { get; private set; }
+    public PlacingItem? Placing { get; private set; }
 
     public Placement? Selected => _selected is { } id ? Session?.Find(id) : null;
 
@@ -59,6 +66,7 @@ public sealed class DocumentView : Control
 
     public void Load(SigningSession? session)
     {
+        CloseEditor();
         if (Session is not null) Session.Changed -= OnSessionChanged;
         Session = session;
         if (session is not null) session.Changed += OnSessionChanged;
@@ -67,6 +75,8 @@ public sealed class DocumentView : Control
         _rendered.Clear();
         _rendering.Clear();
         _images.Clear();
+        _outlines.Clear();
+        ForgetForm();
         _selected = _hovered = null;
         _drag = null;
         _dragged = null;
@@ -78,6 +88,7 @@ public sealed class DocumentView : Control
     private void OnSessionChanged()
     {
         if (Selected is null) _selected = null;
+        RefreshForm();
         InvalidateVisual();
         StateChanged?.Invoke();
     }
@@ -103,7 +114,10 @@ public sealed class DocumentView : Control
 
     public void SetZoom(double zoom)
     {
-        Zoom = Math.Clamp(zoom, MinZoom, MaxZoom);
+        zoom = Math.Clamp(zoom, MinZoom, MaxZoom);
+        if (zoom == Zoom && Width > 0) return;
+        FinishEditing(); // The text box does not grow with the page.
+        Zoom = zoom;
         Layout();
         StateChanged?.Invoke();
     }
@@ -161,7 +175,11 @@ public sealed class DocumentView : Control
             var rect = PageRect(page);
             context.FillRectangle(PageShadow, rect.Translate(new Vector(0, 2)).Inflate(2), 3);
             context.FillRectangle(Brushes.White, rect);
-            if (_rendered.TryGetValue(page, out var rendered)) context.DrawImage(rendered.Bitmap, rect);
+            if (_rendered.TryGetValue(page, out var rendered))
+            {
+                context.DrawImage(rendered.Bitmap, rect);
+                DrawFields(context, rendered.Fields);
+            }
             RequestRender(page);
         }
         if (last + 1 < _tops.Length) RequestRender(last + 1);
@@ -169,10 +187,10 @@ public sealed class DocumentView : Control
         foreach (var placement in Session.Placements)
         {
             var shown = _dragged?.Id == placement.Id ? _dragged : placement;
-            if (shown.Page < first || shown.Page > last) continue;
+            if (shown.Page < first || shown.Page > last || shown.Id == _editor?.Placement?.Id) continue;
             var rect = ToView(shown);
             using var turned = context.PushTransform(Turn(rect.Center, shown.Angle));
-            DrawStamp(context, shown.Image, rect);
+            DrawStamp(context, shown.Content, rect);
             if (placement.Id == _selected) DrawSelection(context, rect, TurnHandle(shown));
             else if (placement.Id == _hovered) context.DrawRectangle(HoverPen, rect.Inflate(3));
         }
@@ -180,18 +198,29 @@ public sealed class DocumentView : Control
         if (PlacingPreview() is { } preview)
         {
             var rect = ToView(preview);
-            using (context.PushOpacity(0.65)) DrawStamp(context, preview.Image, rect);
+            using (context.PushOpacity(0.65)) DrawStamp(context, preview.Content, rect);
             context.DrawRectangle(HoverPen, rect);
         }
     }
 
-    private void DrawStamp(DrawingContext context, StampImage image, Rect rect)
+    private void DrawStamp(DrawingContext context, Stamp content, Rect rect)
     {
+        if (content is Outlined outlined)
+        {
+            if (!_outlines.TryGetValue(outlined, out var outline))
+                _outlines[outlined] = outline = Geometry.Parse("F1 " + outlined.OutlineData()); // F1 is the non-zero fill rule.
+            using (context.PushTransform(Matrix.CreateScale(rect.Width / outlined.BoxWidth, rect.Height / outlined.BoxHeight) * Matrix.CreateTranslation(rect.X, rect.Y)))
+                context.DrawGeometry(ToBrush(outlined.Colour), null, outline);
+            return;
+        }
+        var image = (StampImage)content;
         if (!_images.TryGetValue(image.Id, out var bitmap))
             _images[image.Id] = bitmap = new Bitmap(new MemoryStream(image.Png));
         using (context.PushRenderOptions(new RenderOptions { BitmapInterpolationMode = BitmapInterpolationMode.HighQuality }))
             context.DrawImage(bitmap, rect);
     }
+
+    public static IBrush ToBrush(Ink colour) => new SolidColorBrush(Color.FromRgb(colour.Red, colour.Green, colour.Blue));
 
     private static void DrawSelection(DrawingContext context, Rect rect, Point turnHandle)
     {
@@ -232,21 +261,24 @@ public sealed class DocumentView : Control
         var scale = Scale * (TopLevel.GetTopLevel(this)?.RenderScaling ?? 1);
         scale = Math.Min(scale, Math.Sqrt(MaxPagePixels / (size.Width * size.Height)));
         int width = Math.Max(1, (int)Math.Round(size.Width * scale)), height = Math.Max(1, (int)Math.Round(size.Height * scale));
-        if (_rendered.TryGetValue(page, out var current) && current.PixelWidth == width) return;
+        if (_rendered.TryGetValue(page, out var current) && current.PixelWidth == width && current.Version == _formVersion) return;
         if (!_rendering.Add(page)) return; // When it finishes, the redraw asks again if the zoom has changed since.
 
+        var (pdf, version) = (_filled ?? session.Pdf, _formVersion);
         WriteableBitmap? bitmap = null;
+        IReadOnlyList<Field> fields = [];
         try
         {
             bitmap = await Task.Run(() =>
             {
                 var target = new WriteableBitmap(new PixelSize(width, height), new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Opaque);
                 using var buffer = target.Lock();
-                session.Pdf.Render(page, buffer.Address, width, height, buffer.RowBytes);
+                pdf.Render(page, buffer.Address, width, height, buffer.RowBytes);
+                fields = pdf.FieldsOn(page);
                 return target;
             });
         }
-        catch (ObjectDisposedException) { } // The document was closed meanwhile.
+        catch (ObjectDisposedException) { bitmap = null; } // The document was closed or a form value changed meanwhile.
         catch (PdfException) { } // Not enough memory for this page. It stays blank.
 
         if (Session != session)
@@ -255,20 +287,27 @@ public sealed class DocumentView : Control
             return;
         }
         _rendering.Remove(page);
-        if (bitmap is null) return;
+        if (bitmap is null)
+        {
+            if (version != _formVersion) InvalidateVisual(); // Asks again.
+            return;
+        }
         if (_rendered.Remove(page, out var old)) Dispatcher.UIThread.Post(old.Bitmap.Dispose, DispatcherPriority.Background);
-        _rendered[page] = new RenderedPage(bitmap, width);
+        _rendered[page] = new RenderedPage(bitmap, width, version, fields);
         InvalidateVisual();
     }
 
     // ---- Placing and editing
 
-    public void StartPlacing(LibraryItem item)
+    public void StartPlacing(LibraryItem item) => StartPlacing(new PlacingItem(item.Image, item.PlacedWidth, item.Image.Name));
+
+    public void StartPlacing(PlacingItem item)
     {
+        FinishEditing();
         if (Session is not { Pdf.MayModify: true }) return;
         Placing = item;
         _selected = null;
-        Cursor = new Cursor(StandardCursorType.Cross);
+        Cursor = new Cursor(item.Content is null ? StandardCursorType.Ibeam : StandardCursorType.Cross);
         Focus();
         InvalidateVisual();
         StateChanged?.Invoke();
@@ -289,7 +328,7 @@ public sealed class DocumentView : Control
         var page = PageAt(point.Y);
         if (!PageRect(page).Contains(point)) return null;
         var at = ToPage(point, page);
-        return Placement.Centred(item.Image, page, Session.Pdf.Pages[page], at.X, at.Y, item.PlacedWidth);
+        return item.Content is null ? null : Placement.Centred(item.Content, page, Session.Pdf.Pages[page], at.X, at.Y, item.Width);
     }
 
     private Placement? HitPlacement(Point point) => Session?.Placements.LastOrDefault(p => ToView(p).Inflate(3).Contains(Unturned(p, point)));
@@ -311,7 +350,9 @@ public sealed class DocumentView : Control
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
         base.OnPointerPressed(e);
-        Focus();
+        if (e.Handled) return; // In the text box.
+        Focus(); // Also ends typing, as the text box loses the focus.
+        FinishEditing();
         if (Session is null) return;
         var point = e.GetPosition(this);
         var button = e.GetCurrentPoint(this).Properties;
@@ -326,11 +367,20 @@ public sealed class DocumentView : Control
 
         if (Placing is not null)
         {
+            if (Placing.Content is null)
+            {
+                if (PageRect(PageAt(point.Y)).Contains(point)) StartTyping(PageAt(point.Y), ToPage(point, PageAt(point.Y)));
+                return;
+            }
             if (PlacingPreview() is not { } placement) return;
-            _selected = placement.Id;
-            StopPlacing();
+            // Boxes usually come in numbers, so a mark stays in hand until Esc.
+            if (placement.Content is not StampMark)
+            {
+                _selected = placement.Id;
+                StopPlacing();
+            }
             Session.Add(placement);
-            ImageUsed?.Invoke(placement.Image, placement.Width);
+            if (placement.Content is StampImage image) ImageUsed?.Invoke(image, placement.Width);
             return;
         }
 
@@ -340,6 +390,17 @@ public sealed class DocumentView : Control
         {
             var hit = HitPlacement(point);
             _selected = hit?.Id;
+            if (hit is null && HitField(point) is { } field)
+            {
+                UseField(field);
+                return;
+            }
+            _focused = null;
+            if (hit is { Content: StampText } && e.ClickCount == 2)
+            {
+                EditText(hit);
+                return;
+            }
             if (hit is not null) _drag = new Drag(DragKind.Move, hit, point);
         }
         if (_drag is not null) e.Pointer.Capture(this);
@@ -352,7 +413,7 @@ public sealed class DocumentView : Control
         base.OnPointerMoved(e);
         var point = e.GetPosition(this);
         _pointer = point;
-        if (Session is null) return;
+        if (Session is null || _editor is not null) return;
         if (Placing is not null) { InvalidateVisual(); return; }
 
         if (_drag is { } drag)
@@ -371,7 +432,8 @@ public sealed class DocumentView : Control
         Cursor = HitHandle(point) is { } handle
             ? new Cursor((handle.Left == handle.Top) == (Selected!.Angle % 180 is < 45 or > 135) ? StandardCursorType.TopLeftCorner : StandardCursorType.TopRightCorner)
             : HitTurnHandle(point) ? new Cursor(StandardCursorType.Hand)
-            : hovered is not null ? new Cursor(StandardCursorType.SizeAll) : Cursor.Default;
+            : hovered is not null ? new Cursor(StandardCursorType.SizeAll)
+            : HitField(point) is { } field ? new Cursor(field.Kind == FieldKind.Text ? StandardCursorType.Ibeam : StandardCursorType.Hand) : Cursor.Default;
         if (hovered == _hovered) return;
         _hovered = hovered;
         InvalidateVisual();
@@ -428,7 +490,7 @@ public sealed class DocumentView : Control
         if (keep && drag is not null && dragged is not null)
         {
             Session!.Replace(dragged);
-            if (drag.Kind == DragKind.Resize) ImageUsed?.Invoke(dragged.Image, dragged.Width);
+            if (drag.Kind == DragKind.Resize) Remember(dragged);
         }
         InvalidateVisual();
     }
@@ -446,6 +508,14 @@ public sealed class DocumentView : Control
         _selected = id;
         InvalidateVisual();
         StateChanged?.Invoke();
+    }
+
+    /// <summary>Uses this size next time too.</summary>
+    private void Remember(Placement placement)
+    {
+        if (placement.Content is StampImage image) ImageUsed?.Invoke(image, placement.Width);
+        else if (placement.FontSize is { } size) TextSize = Math.Round(size, 1);
+        else MarkSize = placement.Width;
     }
 
     public void DuplicateSelected()
@@ -472,7 +542,8 @@ public sealed class DocumentView : Control
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
-        if (e.Handled) return;
+        if (e.Handled || _editor is not null) return;
+        if (OnFieldKey(e.Key, e.KeyModifiers)) { e.Handled = true; return; }
         if (e.Key == Key.Escape && (Placing is not null || _drag is not null || _selected is not null))
         {
             if (_drag is not null) EndDrag(false);
@@ -483,6 +554,7 @@ public sealed class DocumentView : Control
         else if (Selected is { } selected && _drag is null)
         {
             if (e.Key is Key.Delete or Key.Back) { DeleteSelected(); e.Handled = true; return; }
+            if (e.Key is Key.Enter or Key.F2 && selected.Content is StampText) { EditText(selected); e.Handled = true; return; }
             var step = e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? 10 : 1;
             var (dx, dy) = e.Key switch
             {

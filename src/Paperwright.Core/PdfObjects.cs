@@ -87,6 +87,9 @@ internal sealed class PdfObjects
     public Dictionary<string, Raw> Dictionary(Raw value) =>
         Resolve(value) is { IsDictionary: true } found ? ReadDictionary(found.Source, found.Start, out _) : throw new FormatException("Not a dictionary.");
 
+    /// <summary>The object's number and the generation it really has.</summary>
+    public Reference AsStored(Reference id) => id with { Generation = _index[id.Number].Packed ? 0 : _index[id.Number].Generation };
+
     private Raw? Load(int number)
     {
         if (!_index.TryGetValue(number, out var entry) || entry.Position == Deleted) return null;
@@ -134,7 +137,7 @@ internal sealed class PdfObjects
                 var resources = values.TryGetValue("Resources", out var own) ? own : next.Resources;
                 foreach (var kid in Enumerable.Reverse(Array(kids))) pending.Push((kid, resources));
             }
-            else pages.Add(new Page(id with { Generation = _index[id.Number].Packed ? 0 : id.Generation }, values, next.Resources));
+            else pages.Add(new Page(AsStored(id), values, next.Resources));
         }
         return pages;
     }
@@ -316,6 +319,57 @@ internal sealed class PdfObjects
             else result.Append(text[i]);
         }
         return result.ToString();
+    }
+
+    /// <summary>The characters of a string value.</summary>
+    public static string DecodeString(Raw value)
+    {
+        var source = value.Span;
+        var bytes = new List<byte>();
+        if (source.StartsWith("<"u8) && !source.StartsWith("<<"u8))
+        {
+            var digits = Encoding.ASCII.GetString(source[1..^1]).Where(Uri.IsHexDigit).ToList();
+            if (digits.Count % 2 == 1) digits.Add('0');
+            bytes.AddRange(Convert.FromHexString(string.Concat(digits)));
+        }
+        else if (source.StartsWith("("u8))
+        {
+            for (var i = 1; i < source.Length - 1; i++)
+            {
+                if (source[i] == '\r') // Any line end counts as one line feed.
+                {
+                    bytes.Add((byte)'\n');
+                    if (source[i + 1] == '\n') i++;
+                    continue;
+                }
+                if (source[i] != '\\') { bytes.Add(source[i]); continue; }
+                var next = source[++i];
+                if (next is >= (byte)'0' and <= (byte)'7')
+                {
+                    var code = 0;
+                    var digit = 0;
+                    for (; digit < 3 && source[i] is >= (byte)'0' and <= (byte)'7'; digit++, i++) code = code * 8 + source[i] - '0';
+                    i--;
+                    bytes.Add((byte)code);
+                }
+                else if (next == '\r') { if (source[i + 1] == '\n') i++; } // The line goes on.
+                else if (next != '\n') bytes.Add(next switch { (byte)'n' => 10, (byte)'r' => 13, (byte)'t' => 9, (byte)'b' => 8, (byte)'f' => 12, _ => next });
+            }
+        }
+        else throw new FormatException("Not a string.");
+
+        var data = bytes.ToArray();
+        if (data.AsSpan().StartsWith((byte[])[0xFE, 0xFF])) return Encoding.BigEndianUnicode.GetString(data, 2, data.Length - 2);
+        if (data.AsSpan().StartsWith((byte[])[0xFF, 0xFE])) return Encoding.Unicode.GetString(data, 2, data.Length - 2);
+        if (data.AsSpan().StartsWith((byte[])[0xEF, 0xBB, 0xBF])) return Encoding.UTF8.GetString(data, 3, data.Length - 3);
+        return string.Concat(data.Select(b => b switch
+        {
+            // PDF's own character set, where it differs from Latin-1.
+            >= 0x80 and <= 0x9E => "•†‡…—–ƒ⁄‹›−‰„“”‘’‚™ﬁﬂŁŒŠŸŽıłœšž"[b - 0x80],
+            0xA0 => '€',
+            >= 0x18 and <= 0x1F => "˘ˇˆ˙˝˛˚˜"[b - 0x18],
+            _ => (char)b,
+        }));
     }
 
     public static string EncodeName(string name)

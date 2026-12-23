@@ -1,33 +1,11 @@
-using System.Runtime.InteropServices;
-using SkiaSharp;
-
 namespace Paperwright.Core;
 
-/// <summary>A picture that can be put on a page. The bytes are a PNG, with transparency where the paper was.</summary>
-public sealed record StampImage(string Id, string Name, byte[] Png, int PixelWidth, int PixelHeight)
-{
-    public double AspectRatio => (double)PixelWidth / PixelHeight;
-
-    internal (byte[] Pixels, int Width, int Height) DecodeBgra()
-    {
-        using var codec = SKCodec.Create(new SKMemoryStream(Png)) ?? throw new PdfException($"“{Name}” is damaged.");
-        var info = new SKImageInfo(codec.Info.Width, codec.Info.Height, SKColorType.Bgra8888, SKAlphaType.Unpremul);
-        var pixels = new byte[info.BytesSize];
-        var pin = GCHandle.Alloc(pixels, GCHandleType.Pinned);
-        try { codec.GetPixels(info, pin.AddrOfPinnedObject()); }
-        finally { pin.Free(); }
-        return (pixels, info.Width, info.Height);
-    }
-}
-
 /// <summary>
-/// An image on a page, in points from the top left corner of the page as the reader sees it.
+/// Something put on a page, in points from the top left corner of the page as the reader sees it.
 /// The position and size are those before turning. The angle is in degrees clockwise, around the middle.
 /// </summary>
-public sealed record Placement(Guid Id, int Page, double X, double Y, double Width, double Height, StampImage Image, double Angle = 0)
+public sealed record Placement(Guid Id, int Page, double X, double Y, double Width, double Height, Stamp Content, double Angle = 0)
 {
-    public const double MinimumWidth = 12;
-
     public double CentreX => X + Width / 2;
     public double CentreY => Y + Height / 2;
 
@@ -35,23 +13,24 @@ public sealed record Placement(Guid Id, int Page, double X, double Y, double Wid
     public double OuterWidth => Width * Math.Abs(Cosine) + Height * Math.Abs(Sine);
     public double OuterHeight => Width * Math.Abs(Sine) + Height * Math.Abs(Cosine);
 
-    // Exact at quarter turns, so that an upright image stays precisely upright.
+    // Exact at quarter turns, so that what is upright stays precisely upright.
     private double Cosine => Angle % 90 == 0 ? Math.Round(Math.Cos(Angle * Math.PI / 180)) : Math.Cos(Angle * Math.PI / 180);
     private double Sine => Angle % 90 == 0 ? Math.Round(Math.Sin(Angle * Math.PI / 180)) : Math.Sin(Angle * Math.PI / 180);
 
-    /// <summary>Where a point of the image is on the page. (0, 0) is the image's top left corner and (1, 1) its bottom right.</summary>
+    /// <summary>Where a point of the content is on the page. (0, 0) is its top left corner and (1, 1) its bottom right.</summary>
     public (double X, double Y) PointAt(double across, double down)
     {
         double dx = (across - 0.5) * Width, dy = (down - 0.5) * Height;
         return (CentreX + dx * Cosine - dy * Sine, CentreY + dx * Sine + dy * Cosine);
     }
 
-    /// <summary>Puts an image centred on a point, shrunk if needed to fit, and kept inside the page.</summary>
-    public static Placement Centred(StampImage image, int page, PageSize size, double x, double y, double width)
+    /// <summary>Puts something centred on a point, shrunk if needed to fit, and kept inside the page.</summary>
+    public static Placement Centred(Stamp content, int page, PageSize size, double x, double y, double width)
     {
-        width = FitWidth(width, image.AspectRatio, size);
-        var height = width / image.AspectRatio;
-        return new Placement(Guid.NewGuid(), page, x - width / 2, y - height / 2, width, height, image).KeepInside(size);
+        var aspect = content.AspectRatio;
+        width = Math.Min(Math.Max(width, content.MinimumWidth), Math.Min(size.Width, size.Height * aspect));
+        var height = width / aspect;
+        return new Placement(Guid.NewGuid(), page, x - width / 2, y - height / 2, width, height, content).KeepInside(size);
     }
 
     /// <summary>Moves it back onto the page, and shrinks it when it cannot fit.</summary>
@@ -86,7 +65,7 @@ public sealed record Placement(Guid Id, int Page, double X, double Y, double Wid
             Height = height,
         };
 
-        // Works with the edge of the turned image, and returns its new middle.
+        // Works with the edge of what is turned, and returns its new middle.
         double Move(double centre, double outer, double before, double after)
         {
             double edge = centre - outer / 2, roomBefore = before - outer, roomAfter = after - outer * scale;
@@ -99,7 +78,7 @@ public sealed record Placement(Guid Id, int Page, double X, double Y, double Wid
     {
         var (anchorX, anchorY) = PointAt(left ? 1 : 0, top ? 1 : 0);
         var aspect = Width / Height;
-        // The mouse, measured from the fixed corner along the image's own sides.
+        // The mouse, measured from the fixed corner along the content's own sides.
         double dx = x - anchorX, dy = y - anchorY;
         double across = dx * Cosine + dy * Sine, down = dy * Cosine - dx * Sine;
         // The way from the fixed corner to each other corner, for one point of width.
@@ -108,7 +87,7 @@ public sealed record Placement(Guid Id, int Page, double X, double Y, double Wid
         (double X, double Y) diagonal = (alongTop.X + alongSide.X, alongTop.Y + alongSide.Y);
         var room = new[] { alongTop, alongSide, diagonal }.Min(d => Math.Min(Reach(anchorX, d.X, size.Width), Reach(anchorY, d.Y, size.Height)));
 
-        var width = Math.Min(Math.Max(Math.Max(left ? -across : across, (top ? -down : down) * aspect), MinimumWidth), room);
+        var width = Math.Min(Math.Max(Math.Max(left ? -across : across, (top ? -down : down) * aspect), Content.MinimumWidth), room);
         var height = width / aspect;
         return this with
         {
@@ -122,6 +101,16 @@ public sealed record Placement(Guid Id, int Page, double X, double Y, double Wid
             Math.Abs(step) < 1e-9 ? double.PositiveInfinity : Math.Max(0, step > 0 ? (limit - from) / step : -from / step);
     }
 
-    private static double FitWidth(double width, double aspect, PageSize size) =>
-        Math.Min(Math.Max(width, MinimumWidth), Math.Min(size.Width, size.Height * aspect));
+    /// <summary>The font size, when this is text.</summary>
+    public double? FontSize => (Content as StampText)?.SizeAt(Height);
+
+    /// <summary>Changes the text or its size. The top left corner does not move, unless it would no longer fit on the page.</summary>
+    public Placement WithText(StampText text, double fontSize, PageSize size)
+    {
+        var (left, top) = PointAt(0, 0);
+        double height = text.HeightAt(Math.Max(fontSize, StampText.SmallestSize)), width = height * text.AspectRatio;
+        var changed = this with { Content = text, X = left, Y = top, Width = width, Height = height };
+        var (newLeft, newTop) = changed.PointAt(0, 0);
+        return (changed with { X = changed.X + left - newLeft, Y = changed.Y + top - newTop }).KeepInside(size);
+    }
 }

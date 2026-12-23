@@ -40,6 +40,83 @@ public class PdfFileTests
         }
     }
 
+    [Theory, MemberData(nameof(Pages))]
+    public void Text_and_marks_land_where_they_were_placed_and_nothing_else_changes(string file, int page, string? password)
+    {
+        using var original = new PdfFile(Samples.Bytes(file), password);
+        var size = original.Pages[page];
+        var text = new Placement(Guid.NewGuid(), page, 100, 300, 1, 1, new StampText("", Ink.RedInk)).WithText(new StampText("HÀ, Łódź €\n\nEE", Ink.RedInk), 20, size);
+        var tick = new Placement(Guid.NewGuid(), page, 210, 300, 30, 30, new StampMark(MarkKind.Tick, Ink.RedInk));
+        using var written = new PdfFile(original.Compose([text, tick, text.Turned(90, size) with { Id = Guid.NewGuid() }]), password);
+        using var before = Samples.Render(original, page);
+        using var after = Samples.Render(written, page);
+        // The turned copy has the same middle.
+        int left = (int)Math.Min(text.X, text.CentreX - text.Height / 2) - 1, top = (int)(text.CentreY - text.Width / 2) - 1;
+        Assert.Equal(0, Samples.DifferencesOutside(before, after, new SKRectI(left, Math.Min(top, 299), 241, 386)));
+
+        bool IsRed(double x, double y) => after.GetPixel((int)x, (int)y) is { Red: > 150, Green: < 110, Blue: < 110 };
+        bool AnyRed(double x, double y, double width, double height) =>
+            Enumerable.Range((int)x, (int)width).Any(i => Enumerable.Range((int)y, (int)height).Any(j => IsRed(i, j)));
+        Assert.True(AnyRed(100, 304, 16, 16), "first line");
+        Assert.True(AnyRed(100, 350, 26, 16), "third line");
+        Assert.True(IsRed(222, 324), "tick");
+    }
+
+    public static TheoryData<string, string?> Forms => new() { { "fields.pdf", null }, { "fields-password.pdf", "open" } }; // PDFium writes the second.
+
+    [Theory, MemberData(nameof(Forms))]
+    public void Form_fields_are_filled_in(string file, string? password)
+    {
+        using var form = new PdfFile(Samples.Bytes(file), password);
+        var fields = form.FieldsOn(0);
+        Assert.Equal(["Name", "Code", "Notes", "Agree", "Answer", "Answer", "Country", "Days", "Total"], fields.Select(f => f.Name));
+        Assert.Equal((FieldKind.Text, 140, 90, 200, 18), (fields[0].Kind, fields[0].X, fields[0].Y, fields[0].Width, fields[0].Height));
+        Assert.Equal((8, true, true, false, true), (fields[1].MaxLength, fields[2].IsMultiline, fields[3].CanClear, fields[4].CanClear, fields[8].IsCalculated));
+        Assert.Equal(("Italy", true, "Italy|Switzerland|Austria"), (fields[6].Text, fields[6].IsEditable, string.Join('|', fields[6].Options)));
+        Assert.True(fields[7].HasManyChoices);
+
+        string[] texts = ["Zoë (née Ø)", "AB12", "one\ntwo", "", "", "", "Austria", "Monday\nThursday", "12.50"];
+        var values = fields.Where((_, i) => i != 4).ToDictionary(f => f.Name, f => new FieldValue(0, f.Index, texts[fields.ToList().IndexOf(f)], f.IsButton));
+        var bytes = form.Compose([], values);
+        Assert.Equal(password is null, bytes.AsSpan().StartsWith(Samples.Bytes(file)));
+
+        using var filled = new PdfFile(bytes, password);
+        var after = filled.FieldsOn(0);
+        Assert.Equal(texts, after.Select(f => f.Text));
+        Assert.Equal([3, 5], after.Where(f => f.IsOn).Select(f => f.Index));
+        // The values can be seen, and only the fields changed.
+        using var before = Samples.Render(form, 0);
+        using var now = Samples.Render(filled, 0);
+        foreach (var field in after.Where(f => f.Index != 4))
+        {
+            var place = new SKRectI((int)field.X + 1, (int)field.Y + 1, (int)(field.X + field.Width), (int)(field.Y + field.Height));
+            Assert.True(Samples.DifferencesOutside(before, now, SKRectI.Empty) - Samples.DifferencesOutside(before, now, place) > 15, field.Name);
+        }
+        Assert.Equal(0, Samples.DifferencesOutside(before, now, new SKRectI(139, 89, 341, 499)));
+
+        // It can be changed back.
+        using var emptied = new PdfFile(filled.Compose([], new Dictionary<string, FieldValue>
+        {
+            ["Agree"] = new(0, 3, "", false), ["Answer"] = new(0, 4, "", true), ["Name"] = new(0, 0, "", false), ["Country"] = new(0, 6, "Elsewhere", false),
+        }), password);
+        Assert.Equal(["", "Elsewhere"], emptied.FieldsOn(0).Where(f => f.Name is "Name" or "Country").Select(f => f.Text));
+        Assert.Equal([4], emptied.FieldsOn(0).Where(f => f.IsOn).Select(f => f.Index));
+    }
+
+    [Theory, MemberData(nameof(Forms))]
+    public void Signature_and_text_on_a_field_that_is_filled_in_lie_above_it(string file, string? password)
+    {
+        using var form = new PdfFile(Samples.Bytes(file), password);
+        using var filled = new PdfFile(form.Compose(
+            [new Placement(Guid.NewGuid(), 0, 150, 85, 80, 40, Samples.Quarters()), new Placement(Guid.NewGuid(), 0, 142, 263, 10, 10, new StampMark(MarkKind.Cross, Ink.RedInk))],
+            new Dictionary<string, FieldValue> { ["Name"] = new(0, 0, "MMMMMMMMMM", false), ["Place"] = new(1, 0, "Milano", false) }), password);
+        using var page = Samples.Render(filled, 0);
+        // PDFium always draws field values last, so in a protected file they stay visible through the signature.
+        if (password is null) Assert.Equal((SKColors.Red, SKColors.Black), (page.GetPixel(160, 100), page.GetPixel(220, 110)));
+        Assert.True(page.GetPixel(147, 268) is { Red: > 150, Green: < 80 });
+        Assert.Equal(("MMMMMMMMMM", "Milano"), (filled.FieldsOn(0)[0].Text, filled.FieldsOn(1)[0].Text));
+    }
+
     [Fact]
     public void Transparent_parts_let_the_page_show_through()
     {

@@ -146,7 +146,7 @@ public sealed class AppTests : IDisposable
         await window.OpenDocumentAsync(Samples.Path("rotated.pdf"));
         Dispatcher.UIThread.RunJobs();
         Click(window, Get<Button>(window, "SignButton"));
-        Assert.Equal("My signature", view.Placing?.Image.Name);
+        Assert.Equal("My signature", view.Placing?.Name);
         Click(window, OnPage(0, 200, 100));
         Assert.Equal(180, view.Session!.Placements[0].Width, 0);
         output = Path.Combine(_folder, "second.pdf");
@@ -295,6 +295,139 @@ public sealed class AppTests : IDisposable
         Assert.Equal(moved, view.Session.Placements[0]);
     }
 
+    private static Point OnPage(Window window, int page, double x, double y)
+    {
+        var view = Get<DocumentView>(window, "Document");
+        var rect = view.PageRect(page);
+        var scale = rect.Width / view.Session!.Pdf.Pages[page].Width;
+        return view.TranslatePoint(new Point(rect.X + x * scale, rect.Y + y * scale), window)!.Value;
+    }
+
+    private static void Press(Window window, Key key, PhysicalKey physical, RawInputModifiers modifiers = RawInputModifiers.None)
+    {
+        window.KeyPress(key, modifiers, physical, null);
+        Dispatcher.UIThread.RunJobs();
+    }
+
+    [AvaloniaFact]
+    public async Task Write_text_a_date_and_ticks()
+    {
+        var window = NewWindow(Path.Combine(_folder, "library"));
+        window.Show();
+        await window.OpenDocumentAsync(Samples.Path("contract.pdf"));
+        Dispatcher.UIThread.RunJobs();
+        var view = Get<DocumentView>(window, "Document");
+
+        Click(window, Get<Button>(window, "TextButton"));
+        Click(window, OnPage(window, 0, 200, 300));
+        Assert.True(view.IsTyping);
+        window.KeyTextInput("Milano è 漢");
+        await Shot(window, "20-typing");
+        Click(window, OnPage(window, 0, 500, 380)); // Clicking elsewhere keeps it.
+        var text = Assert.Single(view.Session!.Placements);
+        Assert.Equal(new StampText("Milano è", Ink.Black), text.Content);
+        Assert.Equal((200, 300, 11), (Math.Round(text.X), Math.Round(text.CentreY), Math.Round(text.FontSize!.Value, 3)));
+        Assert.Contains("漢", Get<TextBlock>(window, "NoticeText").Text);
+
+        // Change its size and colour, and then the words.
+        Click(window, OnPage(window, 0, 210, 300));
+        Assert.True(Get<Control>(window, "StylePanel").IsVisible);
+        Click(window, Get<Button>(window, "LargerButton"));
+        Click(window, (Button)Get<StackPanel>(window, "Swatches").Children[1]);
+        text = view.Session.Placements[0];
+        Assert.Equal((12, Ink.BlueInk), (Math.Round(text.FontSize!.Value, 3), ((StampText)text.Content).Colour));
+        Click(window, OnPage(window, 0, 210, 300));
+        Click(window, OnPage(window, 0, 210, 300));
+        Assert.True(view.IsTyping);
+        window.KeyTextInput("Roma");
+        Press(window, Key.Escape, PhysicalKey.Escape); // Gives up the change.
+        Assert.Equal("Milano è", ((StampText)view.Session.Placements[0].Content).Text);
+        Press(window, Key.Enter, PhysicalKey.Enter);
+        window.KeyTextInput("Roma");
+        Press(window, Key.Enter, PhysicalKey.Enter);
+        window.KeyTextInput("Italia");
+        Press(window, Key.Enter, PhysicalKey.Enter, RawInputModifiers.Control);
+        Assert.Equal("Roma\nItalia", ((StampText)view.Session.Placements[0].Content).Text);
+        Assert.Equal((text.X, text.Y), (view.Session.Placements[0].X, view.Session.Placements[0].Y));
+
+        Click(window, Get<Button>(window, "DateButton"));
+        Click(window, OnPage(window, 0, 400, 300));
+        Assert.Equal(DateTime.Today.ToString("d"), ((StampText)view.Session.Placements[1].Content).Text);
+        Click(window, Get<Button>(window, "TickButton"));
+        Click(window, OnPage(window, 0, 100, 400));
+        Click(window, OnPage(window, 0, 100, 430));
+        Assert.NotNull(view.Placing);
+        await Shot(window, "21-ticks");
+        Press(window, Key.Escape, PhysicalKey.Escape);
+        Assert.Equal(4, view.Session.Placements.Count);
+
+        // Saving while typing keeps the text too.
+        Press(window, Key.T, PhysicalKey.T, RawInputModifiers.Control);
+        Click(window, OnPage(window, 0, 100, 60));
+        window.KeyTextInput("Last");
+        Assert.True(await window.SaveToAsync(Path.Combine(_folder, "text.pdf")));
+        Assert.Equal(5, view.Session.Placements.Count);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task Fill_in_a_form_with_mouse_and_keyboard()
+    {
+        var window = NewWindow(Path.Combine(_folder, "library"));
+        window.Show();
+        await window.OpenDocumentAsync(Samples.Path("fields.pdf"));
+        var view = Get<DocumentView>(window, "Document");
+        async Task Drawn() { for (var i = 0; i < 30; i++) { window.CaptureRenderedFrame(); Dispatcher.UIThread.RunJobs(); await Task.Delay(10); } }
+        await Drawn();
+        await Shot(window, "22-form");
+
+        Click(window, OnPage(window, 0, 200, 99));
+        Assert.True(view.IsTyping);
+        window.KeyTextInput("Ada Lovelace");
+        await Shot(window, "23-field");
+        Press(window, Key.Tab, PhysicalKey.Tab);
+        window.KeyTextInput("ABCDEFGHIJ"); // No more than 8 fit.
+        Press(window, Key.Tab, PhysicalKey.Tab);
+        window.KeyTextInput("one");
+        Press(window, Key.Enter, PhysicalKey.Enter);
+        window.KeyTextInput("two");
+        Press(window, Key.Tab, PhysicalKey.Tab);
+        Assert.False(view.IsTyping); // At the box to tick.
+        Press(window, Key.Space, PhysicalKey.Space);
+        await Drawn();
+        Click(window, OnPage(window, 0, 187, 309));
+        await Drawn();
+        var fields = view.Session!.Fields;
+        Assert.Equal(("Ada Lovelace", "ABCDEFGH", "one\ntwo"), (fields["Name"].Text, fields["Code"].Text, fields["Notes"].Text));
+        Assert.Equal((true, 5), (fields["Agree"].IsOn, fields["Answer"].Index));
+        Click(window, OnPage(window, 0, 200, 349)); // A list opens.
+        await Shot(window, "24-choices");
+        Press(window, Key.Down, PhysicalKey.ArrowDown);
+        Press(window, Key.Down, PhysicalKey.ArrowDown);
+        Press(window, Key.Enter, PhysicalKey.Enter);
+        await Drawn();
+        Press(window, Key.Tab, PhysicalKey.Tab);
+        Press(window, Key.Tab, PhysicalKey.Tab); // Below the window, so it scrolls there.
+        Assert.True(view.IsTyping);
+        Assert.Contains("works out this value", Get<TextBlock>(window, "NoticeText").Text);
+        Press(window, Key.Escape, PhysicalKey.Escape);
+        await Drawn();
+        await Shot(window, "25-filled");
+
+        // Clicking a box again clears it, and undo brings it back.
+        Click(window, OnPage(window, 0, 147, 269));
+        Assert.False(view.Session.Fields.ContainsKey("Agree"));
+        Press(window, Key.Z, PhysicalKey.Z, RawInputModifiers.Control);
+        Assert.True(view.Session.Fields["Agree"].IsOn);
+
+        var output = Path.Combine(_folder, "filled.pdf");
+        Assert.True(await window.SaveToAsync(output));
+        using var saved = new PdfFile(File.ReadAllBytes(output));
+        Assert.Equal(["Ada Lovelace", "ABCDEFGH", "one\ntwo"], saved.FieldsOn(0).Take(3).Select(f => f.Text));
+        Assert.Equal("Austria", saved.FieldsOn(0)[6].Text);
+        window.Close();
+    }
+
     [AvaloniaFact]
     public async Task Unsaved_work_is_offered_after_a_crash()
     {
@@ -303,7 +436,7 @@ public sealed class AppTests : IDisposable
         library.Protect("secret");
         var source = new FileInfo(Samples.Path("contract.pdf"));
         var work = new Recovery.Work(source.FullName, source.Length, source.LastWriteTimeUtc,
-            [new Recovery.Item(0, 100, 300, 160, 80, 30, item.Image.Id), new Recovery.Item(1, 100, 300, 160, 80, 0, "deleted")]);
+            [new Recovery.Item(0, 100, 300, 160, 80, 30, item.Image.Id), new Recovery.Item(1, 100, 300, 160, 80, 0, "deleted"), new Recovery.Item(2, 50, 50, 40, 11.5, 0, null, "Rome", null, Ink.BlueInk)]);
         File.WriteAllBytes(Path.Combine(_folder, "recovery-1.json"), System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(work));
 
         var window = new MainWindow(new ImageLibrary(Path.Combine(_folder, "library")), new RecentFiles(Path.Combine(_folder, "recent.json")), _folder);
@@ -321,7 +454,8 @@ public sealed class AppTests : IDisposable
         await offer;
         Dispatcher.UIThread.RunJobs();
         var session = Get<DocumentView>(window, "Document").Session!;
-        Assert.Equal(30, Assert.Single(session.Placements).Angle);
+        Assert.Equal(30, session.Placements[0].Angle);
+        Assert.Equal([session.Placements[0].Content, new StampText("Rome", Ink.BlueInk)], session.Placements.Select(p => p.Content));
         Assert.True(session.IsDirty);
         Assert.Single(Directory.GetFiles(_folder, "recovery-*")); // Noted again until it is saved.
         Assert.True(await window.SaveToAsync(Path.Combine(_folder, "saved.pdf")));

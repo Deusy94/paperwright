@@ -22,7 +22,7 @@ public partial class MainWindow : Window
     private readonly string? _recoveryFolder;
     private readonly Recovery? _recovery;
     private readonly List<Bitmap> _thumbnails = [];
-    private bool _fitWidth = true, _closing, _saving, _showingError;
+    private bool _fitWidth = true, _closing, _saving, _printing, _showingError;
 
     public MainWindow() : this(new ImageLibrary(ImageLibrary.DefaultFolder), new RecentFiles(RecentFiles.DefaultPath)) { } // For the XAML previewer.
 
@@ -44,6 +44,21 @@ public partial class MainWindow : Window
         ZoomInButton.Click += (_, _) => ZoomBy(1.2);
         ZoomOutButton.Click += (_, _) => ZoomBy(1 / 1.2);
         FitButton.Click += (_, _) => FitWidth();
+        PrintButton.Click += async (_, _) => await PrintAsync();
+        TextButton.Click += (_, _) => Document.StartPlacingText();
+        DateButton.Click += (_, _) => Document.StartPlacingDate();
+        TickButton.Click += (_, _) => Document.StartPlacingMark(MarkKind.Tick);
+        CrossButton.Click += (_, _) => Document.StartPlacingMark(MarkKind.Cross);
+        SmallerButton.Click += (_, _) => ChangeTextSize(-1);
+        LargerButton.Click += (_, _) => ChangeTextSize(1);
+        foreach (var (name, colour) in ((string, Ink)[])[("Black", Ink.Black), ("Blue", Ink.BlueInk), ("Red", Ink.RedInk)])
+        {
+            var swatch = new Button { Classes = { "swatch" }, Tag = colour, Content = new Border { Background = DocumentView.ToBrush(colour), CornerRadius = new CornerRadius(9) } };
+            ToolTip.SetTip(swatch, name);
+            AutomationProperties.SetName(swatch, name);
+            swatch.Click += (_, _) => { Document.SetColour(colour); Document.Focus(); };
+            Swatches.Children.Add(swatch);
+        }
         SignButton.Click += async (_, _) => await PlaceSignatureAsync();
         AddImageButton.Click += async (_, _) => await ChooseImageAsync();
         LibraryButton.Click += (_, _) => LibraryMenu().ShowAt(LibraryButton);
@@ -70,6 +85,12 @@ public partial class MainWindow : Window
         {
             _library.Used(image.Id, width);
             ShowLibrary();
+        };
+        Document.CharactersMissing += missing => ShowNotice($"Paperwright cannot write these characters, so they were left out: {missing}");
+        Document.FieldFailed += message => ShowNotice(message);
+        Document.FieldEntered += field =>
+        {
+            if (field.IsCalculated) ShowNotice("This form normally works out this value by itself. Paperwright does not do that, so please check the totals.");
         };
         Scroller.ScrollChanged += (_, _) => UpdatePageNumber();
         Scroller.SizeChanged += (_, _) => { if (_fitWidth) FitWidth(); };
@@ -141,15 +162,25 @@ public partial class MainWindow : Window
         Scroller.Offset = default;
         FitWidth();
         Document.Focus();
-        NoticeText.Text = !session.Pdf.MayModify
-            ? "The author of this PDF does not allow changes to it, so you can read it here but not sign it."
-            : "This PDF already has a certificate-based digital signature. Other programs may report it as changed if you add an image.";
-        Notice.IsVisible = !session.Pdf.MayModify || session.Pdf.HasDigitalSignature;
+        var notice = !session.Pdf.MayModify
+                ? session.Pdf.MayFill ? "The author of this PDF does not allow changes to it, except filling in its form." : "The author of this PDF does not allow changes to it, so you can read it here but not sign it."
+            : session.Pdf.HasDigitalSignature ? "This PDF already has a certificate-based digital signature. Other programs may report it as changed if you add something."
+            : session.Pdf.HasUnsupportedForm ? "This form uses a format (XFA) that only Adobe programs show in full. It cannot be filled in here."
+            : null;
+        if (notice is null) Notice.IsVisible = false;
+        else ShowNotice(notice);
+    }
+
+    private void ShowNotice(string text)
+    {
+        NoticeText.Text = text;
+        Notice.IsVisible = true;
     }
 
     /// <returns>True when the document was saved.</returns>
     private async Task<bool> SaveAsync(bool chooseName)
     {
+        Document.FinishEditing();
         if (Document.Session is not { } session || _saving) return false;
         var path = session.OutputPath;
         if (chooseName || path is null)
@@ -157,7 +188,7 @@ public partial class MainWindow : Window
             var folder = await StorageProvider.TryGetFolderFromPathAsync(Path.GetDirectoryName(path ?? session.SourcePath)!);
             var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
             {
-                Title = "Save the signed PDF",
+                Title = "Save the PDF",
                 SuggestedStartLocation = folder,
                 SuggestedFileName = path is null ? session.SuggestedName : Path.GetFileName(path),
                 DefaultExtension = "pdf",
@@ -172,6 +203,7 @@ public partial class MainWindow : Window
 
     public async Task<bool> SaveToAsync(string path)
     {
+        Document.FinishEditing();
         _saving = true;
         UpdateState();
         try
@@ -197,34 +229,66 @@ public partial class MainWindow : Window
     /// <summary>Offers to save unsaved work. Returns false when the user wants to stay.</summary>
     private async Task<bool> ConfirmLeaveAsync()
     {
-        if (_saving) return false;
+        if (_saving || _printing) return false;
+        Document.FinishEditing();
         if (Document.Session is not { IsDirty: true } session) return true;
         var answer = await MessageDialog.ShowAsync(this, "Save your changes?",
-            $"The images you placed on {Path.GetFileName(session.SourcePath)} are not saved yet.", "Save", "Don't save", "Cancel");
+            $"Your changes to {Path.GetFileName(session.SourcePath)} are not saved yet.", "Save", "Don't save", "Cancel");
         return answer switch { 0 => await SaveAsync(false), 1 => true, _ => false };
     }
 
     private async void OnClosing(object? sender, WindowClosingEventArgs e)
     {
-        if (_closing || Document.Session is not { IsDirty: true } && !_saving) return;
+        Document.FinishEditing();
+        if (_closing || Document.Session is not { IsDirty: true } && !_saving && !_printing) return;
         e.Cancel = true;
         if (!await ConfirmLeaveAsync()) return;
         _closing = true;
         Close();
     }
 
+    /// <summary>Prints the document as it is on the screen, saved or not.</summary>
+    private async Task PrintAsync()
+    {
+        Document.FinishEditing();
+        if (Document.Session is not { Pdf.MayPrint: true } session || _saving || _printing || !OperatingSystem.IsWindows()) return;
+        _printing = true;
+        UpdateState();
+        var done = "";
+        try
+        {
+            using var pdf = session.IsPlain ? null : session.OpenComposed(await session.ComposeAsync());
+            using var job = PrintJob.Ask(TryGetPlatformHandle()?.Handle ?? 0, Path.GetFileName(session.OutputPath ?? session.SourcePath), session.Pdf.Pages.Count);
+            if (job is null) return;
+            var count = job.PageCount;
+            var progress = new Progress<int>(page => { if (_printing) StatusText.Text = $"Printing page {page} of {count}…"; });
+            StatusText.Text = "Printing…";
+            await Task.Run(() => { if (OperatingSystem.IsWindows()) job.Print(pdf ?? session.Pdf, ((IProgress<int>)progress).Report); });
+            done = count == 1 ? "1 page was sent to the printer." : $"{count} pages were sent to the printer.";
+        }
+        catch (PdfException e) { await MessageDialog.ShowAsync(this, "The PDF could not be printed", e.Message); }
+        finally
+        {
+            _printing = false;
+            UpdateState();
+            if (done.Length > 0) StatusText.Text = done;
+        }
+    }
+
     /// <summary>Offers to put back unsaved work after the app stopped unexpectedly.</summary>
     public async Task OfferRecoveryAsync()
     {
         if (_recoveryFolder is null || Recovery.Take(_recoveryFolder) is not { } work) return;
-        var count = work.Items.Length;
+        int count = work.Items.Length, filled = work.Fields?.Count ?? 0;
+        var had = string.Join(" and ", ((string[])[count == 0 ? "" : count == 1 ? "1 item on its pages" : $"{count} items on its pages",
+            filled == 0 ? "" : filled == 1 ? "1 filled-in field" : $"{filled} filled-in fields"]).Where(t => t.Length > 0));
         if (await MessageDialog.ShowAsync(this, "Restore your unsaved work?",
-            $"Paperwright stopped before {Path.GetFileName(work.Source)} was saved. It had {(count == 1 ? "1 image" : $"{count} images")} on it.", "Restore", "Discard") != 0) return;
+            $"Paperwright stopped before {Path.GetFileName(work.Source)} was saved. It had {had}.", "Restore", "Discard") != 0) return;
         await OpenDocumentAsync(work.Source);
-        if (Document.Session is not { } session || session.SourcePath != work.Source || !await UnlockAsync()) return;
+        if (Document.Session is not { } session || session.SourcePath != work.Source) return;
+        if (work.Items.Any(i => i.ImageId is not null) && !await UnlockAsync()) return;
         var images = _library.Items.ToDictionary(i => i.Image.Id, i => i.Image);
-        session.Restore(work.Items.Where(i => images.ContainsKey(i.ImageId))
-            .Select(i => new Placement(Guid.NewGuid(), i.Page, i.X, i.Y, i.Width, i.Height, images[i.ImageId], i.Angle)));
+        session.Restore(work.Items.Select(i => i.ToPlacement(images.GetValueOrDefault)).OfType<Placement>(), work.Fields);
         var missing = count - session.Placements.Count;
         if (missing > 0) StatusText.Text = $"{missing} of {count} images are no longer in the library and could not be put back.";
     }
@@ -391,7 +455,7 @@ public partial class MainWindow : Window
         {
             if (await MessageDialog.ShowAsync(this, $"Delete “{item.Image.Name}”?", "It is removed from your library. PDFs that already use it do not change.", "Delete", "Cancel") != 0) return;
             _library.Remove(item.Image.Id);
-            if (Document.Placing?.Image.Id == item.Image.Id) Document.StopPlacing();
+            if (Document.Placing?.Content == item.Image) Document.StopPlacing();
             ShowLibrary();
         };
         var more = new Button
@@ -453,15 +517,18 @@ public partial class MainWindow : Window
         var shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
         if (e.KeyModifiers is KeyModifiers.Control or (KeyModifiers.Control | KeyModifiers.Shift))
         {
+            var typing = PageBox.IsFocused || Document.IsTyping; // The text box has its own undo and paste.
             Action? action = e.Key switch
             {
                 Key.O => async () => await ChooseDocumentAsync(),
                 Key.S => async () => await SaveAsync(shift),
-                Key.V when !shift && !PageBox.IsFocused => async () => await PasteAsync(),
-                Key.D when !shift => Document.DuplicateSelected,
+                Key.P when !shift => async () => await PrintAsync(),
+                Key.T when !shift => Document.StartPlacingText,
+                Key.V when !shift && !typing => async () => await PasteAsync(),
+                Key.D when !shift && !typing => Document.DuplicateSelected,
                 Key.G => async () => await PlaceSignatureAsync(),
-                Key.Z when !shift && !PageBox.IsFocused => () => Document.Session?.Undo(),
-                Key.Y or Key.Z => () => Document.Session?.Redo(),
+                Key.Z when !shift && !typing => () => Document.Session?.Undo(),
+                Key.Y or Key.Z when !typing => () => Document.Session?.Redo(),
                 Key.OemPlus or Key.Add => () => ZoomBy(1.2),
                 Key.OemMinus or Key.Subtract => () => ZoomBy(1 / 1.2),
                 Key.D0 or Key.NumPad0 => FitWidth,
@@ -485,18 +552,34 @@ public partial class MainWindow : Window
         Welcome.IsVisible = !open;
         SaveButton.IsEnabled = open && session!.IsDirty && !_saving;
         SaveAsButton.IsEnabled = open && !_saving;
+        PrintButton.IsVisible = OperatingSystem.IsWindows();
+        PrintButton.IsEnabled = session?.Pdf.MayPrint == true && !_saving && !_printing;
         SelectionPanel.IsVisible = Document.Selected is not null;
+        SelectionTitle.Text = Document.Selected?.Content switch { StampText => "Selected text", StampMark => "Selected mark", _ => "Selected image" };
+        var style = Document.Style;
+        StylePanel.IsVisible = style is not null;
+        SizePanel.IsVisible = style?.Size is not null;
+        SizeLabel.Text = $"{style?.Size:0.#} pt";
+        foreach (var swatch in Swatches.Children) swatch.Classes.Set("chosen", swatch.Tag is Ink colour && colour == style?.Colour);
         EveryPageButton.IsVisible = session?.Pdf.Pages.Count > 1;
         UndoButton.IsEnabled = session?.CanUndo == true;
         RedoButton.IsEnabled = session?.CanRedo == true;
         ZoomInButton.IsEnabled = ZoomOutButton.IsEnabled = FitButton.IsEnabled = open;
-        SignButton.IsEnabled = session?.Pdf.MayModify == true;
+        SignButton.IsEnabled = TextButton.IsEnabled = DateButton.IsEnabled = TickButton.IsEnabled = CrossButton.IsEnabled = session?.Pdf.MayModify == true;
         ZoomLabel.Text = open ? $"{Document.Zoom * 100:0}%" : "";
         Title = open ? $"{(session!.IsDirty ? "• " : "")}{Path.GetFileName(session.OutputPath ?? session.SourcePath)} - Paperwright" : "Paperwright";
         StatusText.Text = !open ? "No document open"
             : _saving ? "Saving…"
-            : Document.Placing is { } placing ? $"Click the page to place “{placing.Image.Name}”. Press Esc to cancel."
+            : Document.IsTyping ? "Type, then click elsewhere to finish. Tab goes to the next form field, Esc cancels."
+            : Document.Placing is { } placing ? placing.Content switch
+            {
+                null => "Click the page where the text should start. Press Esc to cancel.",
+                StampMark => $"Click every box that needs {placing.Name}. Press Esc when you are done.",
+                StampText => $"Click the page to place {placing.Name}. Press Esc to cancel.",
+                _ => $"Click the page to place “{placing.Name}”. Press Esc to cancel.",
+            }
             : session!.OutputPath is { } saved && !session.IsDirty ? $"Saved to {saved}"
+            : Document.Selected is { Content: StampText } ? "Double-click to change the text. Drag to move, a corner to resize, or the round handle to turn. Delete removes."
             : Document.Selected is not null ? "Drag to move, a corner to resize, or the round handle to turn. Arrow keys move in small steps, Delete removes."
             : session!.SourcePath;
         UpdatePageNumber();
@@ -525,7 +608,14 @@ public partial class MainWindow : Window
         UpdatePageNumber();
     }
 
-    // ---- The selected image
+    // ---- What is selected
+
+    private void ChangeTextSize(int step)
+    {
+        if (Document.Style?.Size is not { } size) return;
+        Document.SetTextSize(step > 0 ? Math.Floor(size) + 1 : Math.Ceiling(size) - 1);
+        Document.Focus();
+    }
 
     private void RepeatOnEveryPage()
     {

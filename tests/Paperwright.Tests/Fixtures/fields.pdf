@@ -1,0 +1,106 @@
+%PDF-1.7
+1 0 obj
+<</Type/Catalog/Pages 2 0 R/AcroForm 5 0 R>>
+endobj
+2 0 obj
+<</Type/Pages/Kids[3 0 R 4 0 R]/Count 2/MediaBox[0 0 595 842]/Resources<</Font<</F 6 0 R>>>>>>
+endobj
+3 0 obj
+<</Type/Page/Parent 2 0 R/Contents 7 0 R/Annots[10 0 R 11 0 R 12 0 R 13 0 R 15 0 R 16 0 R 17 0 R 18 0 R 19 0 R]>>
+endobj
+4 0 obj
+<</Type/Page/Parent 2 0 R/Contents 8 0 R/Annots[20 0 R]>>
+endobj
+5 0 obj
+<</Fields[10 0 R 11 0 R 12 0 R 13 0 R 14 0 R 17 0 R 18 0 R 19 0 R 20 0 R]/DA(/F 11 Tf 0 0 0.6 rg)/DR<</Font<</F 6 0 R>>>>>>
+endobj
+6 0 obj
+<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>
+endobj
+7 0 obj
+<</Length 208>>
+stream
+BT /F 12 Tf 60 780 Td (Membership form) Tj 0 -40 Td (Name) Tj 0 -40 Td (Code) Tj 0 -40 Td (Notes) Tj 0 -90 Td (Agree) Tj 0 -40 Td (Yes / no) Tj 0 -40 Td (Country) Tj 0 -40 Td (Days) Tj 0 -100 Td (Total) Tj ET
+endstream
+endobj
+8 0 obj
+<</Length 38>>
+stream
+BT /F 12 Tf 60 780 Td (Page two) Tj ET
+endstream
+endobj
+10 0 obj
+<</Type/Annot/Subtype/Widget/F 4/P 3 0 R/MK<</BC[0.4]>>/Rect[140 734 340 752]/FT/Tx/T(Name)>>
+endobj
+11 0 obj
+<</Type/Annot/Subtype/Widget/F 4/P 3 0 R/MK<</BC[0.4]>>/Rect[140 694 300 712]/FT/Tx/T(Code)/Ff 16777216/MaxLen 8>>
+endobj
+12 0 obj
+<</Type/Annot/Subtype/Widget/F 4/P 3 0 R/MK<</BC[0.4]>>/Rect[140 600 340 672]/FT/Tx/T(Notes)/Ff 4096>>
+endobj
+13 0 obj
+<</Type/Annot/Subtype/Widget/F 4/P 3 0 R/MK<</BC[0.4]>>/Rect[140 566 154 580]/FT/Btn/T(Agree)/V/Off/AS/Off/AP<</N<</On 21 0 R/Off 22 0 R>>>>>>
+endobj
+14 0 obj
+<</FT/Btn/T(Answer)/Ff 49152/Kids[15 0 R 16 0 R]/V/Off>>
+endobj
+15 0 obj
+<</Type/Annot/Subtype/Widget/F 4/P 3 0 R/MK<</BC[0.4]>>/Rect[140 526 154 540]/Parent 14 0 R/AS/Off/AP<</N<</Yes 21 0 R/Off 22 0 R>>>>>>
+endobj
+16 0 obj
+<</Type/Annot/Subtype/Widget/F 4/P 3 0 R/MK<</BC[0.4]>>/Rect[180 526 194 540]/Parent 14 0 R/AS/Off/AP<</N<</No 21 0 R/Off 22 0 R>>>>>>
+endobj
+17 0 obj
+<</Type/Annot/Subtype/Widget/F 4/P 3 0 R/MK<</BC[0.4]>>/Rect[140 484 260 502]/FT/Ch/T(Country)/Ff 393216/Opt[[(IT)(Italy)][(CH)(Switzerland)][(AT)(Austria)]]/V(IT)>>
+endobj
+18 0 obj
+<</Type/Annot/Subtype/Widget/F 4/P 3 0 R/MK<</BC[0.4]>>/Rect[140 390 260 462]/FT/Ch/T(Days)/Ff 2097152/Opt[(Monday)(Tuesday)(Wednesday)(Thursday)]>>
+endobj
+19 0 obj
+<</Type/Annot/Subtype/Widget/F 4/P 3 0 R/MK<</BC[0.4]>>/Rect[140 344 260 362]/FT/Tx/T(Total)/Q 2/AA<</C<</S/JavaScript/JS(event.value = 1;)>>>>>>
+endobj
+20 0 obj
+<</Type/Annot/Subtype/Widget/F 4/P 4 0 R/MK<</BC[0.4]>>/Rect[140 734 340 752]/FT/Tx/T(Place)>>
+endobj
+21 0 obj
+<</Type/XObject/Subtype/Form/BBox[0 0 14 14]/Length 29>>
+stream
+0 0 14 14 re S 2 2 10 10 re f
+endstream
+endobj
+22 0 obj
+<</Type/XObject/Subtype/Form/BBox[0 0 14 14]/Length 18>>
+stream
+0.5 0.5 13 13 re S
+endstream
+endobj
+xref
+0 23
+0000000000 65535 f 
+0000000009 00000 n 
+0000000069 00000 n 
+0000000179 00000 n 
+0000000308 00000 n 
+0000000381 00000 n 
+0000000520 00000 n 
+0000000608 00000 n 
+0000000865 00000 n 
+0000000000 00000 f 
+0000000951 00000 n 
+0000001061 00000 n 
+0000001192 00000 n 
+0000001311 00000 n 
+0000001470 00000 n 
+0000001543 00000 n 
+0000001695 00000 n 
+0000001846 00000 n 
+0000002028 00000 n 
+0000002193 00000 n 
+0000002355 00000 n 
+0000002466 00000 n 
+0000002586 00000 n 
+trailer
+<</Size 23/Root 1 0 R>>
+startxref
+2695
+%%EOF
