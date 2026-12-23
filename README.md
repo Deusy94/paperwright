@@ -33,3 +33,7 @@ The last command makes `dist/Paperwright.exe`, one file that needs nothing insta
 
 How saving works: the original bytes are kept and the image is appended, so existing content is not rewritten.
 Each save starts from the original, so saving twice does not add an image twice.
+
+## Licence
+
+[MIT](LICENSE). The components it uses are listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

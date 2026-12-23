@@ -8,6 +8,8 @@ Paperwright is original code. It uses these open source components, all under li
 | [Avalonia](https://github.com/AvaloniaUI/Avalonia) | Windows and controls | MIT |
 | [PDFium](https://pdfium.googlesource.com/pdfium/) (builds by [bblanchon](https://github.com/bblanchon/pdfium-binaries)) | Reading, drawing and writing PDFs | Apache 2.0 / BSD 3-Clause |
 | [SkiaSharp](https://github.com/mono/SkiaSharp) and Skia | Images | MIT / BSD 3-Clause |
+| [ANGLE](https://chromium.googlesource.com/angle/angle) | Graphics on Windows | BSD 3-Clause |
+| [MicroCom](https://github.com/kekekeks/MicroCom) | Windows interop | MIT |
 | [Inter](https://github.com/rsms/inter) | Fallback font | SIL Open Font Licence 1.1 |
 
-The full texts are in the packages and repositories linked above. Include them with a public release.
+The full texts are in [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt). Ship that file with every copy of the app.
