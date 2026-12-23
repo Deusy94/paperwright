@@ -431,6 +431,7 @@ public sealed class AppTests : IDisposable
     [AvaloniaFact]
     public async Task Choose_what_to_print_on_linux()
     {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Needs Linux. On Windows the system's own print dialog is used.");
         var owner = NewWindow(Path.Combine(_folder, "library"));
         owner.Show();
         var window = new PrintWindow([new CupsPrinter("office", "Office printer", true), new CupsPrinter("home", "Home", false)], 12);
