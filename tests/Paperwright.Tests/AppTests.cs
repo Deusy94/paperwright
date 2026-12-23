@@ -679,7 +679,8 @@ public sealed class AppTests : IDisposable
         for (var i = 0; i < 30; i++) { window.CaptureRenderedFrame(); Dispatcher.UIThread.RunJobs(); await Task.Delay(10); }
         window.MouseMove(OnPage(window, 0, 120, 200));
         window.MouseDown(OnPage(window, 0, 120, 200), MouseButton.Left);
-        var below = scroller.TranslatePoint(new Point(300, scroller.Bounds.Height + 20), window)!.Value;
+        // Far below, because the view moves faster the farther away the mouse is.
+        var below = scroller.TranslatePoint(new Point(300, scroller.Bounds.Height + 200), window)!.Value;
         window.MouseMove(below);
         await Until(() => scroller.Offset.Y > view.PageTop(1));
         window.MouseUp(below, MouseButton.Left);
