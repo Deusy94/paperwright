@@ -182,7 +182,7 @@ public sealed class ImagePreparer
     private static SKBitmap Load(byte[] file)
     {
         using var codec = SKCodec.Create(new SKMemoryStream(file));
-        using var decoded = codec is null ? WindowsImages.Decode(file) : Decode(codec);
+        using var decoded = codec is null ? SystemImages.Decode(file) : Decode(codec);
         var info = decoded.Info;
 
         // Phone photos are often stored sideways with a note saying which way is up.

@@ -25,6 +25,19 @@ public sealed record Field(string Name, FieldKind Kind, int Page, int Index, dou
 
     public bool Contains(double x, double y) => x >= X && x <= X + Width && y >= Y && y <= Y + Height;
 
+    /// <summary>The page of the arranged document where it is seen now. <see cref="Page"/> stays the page in the file.</summary>
+    public int ShownOn { get; init; } = Page;
+
+    /// <summary>Where it is after turning its page by quarter turns clockwise.</summary>
+    /// <param name="size">The page before turning.</param>
+    public Field Turned(int turns, PageSize size) => (turns % 4) switch
+    {
+        1 => this with { X = size.Height - Y - Height, Y = X, Width = Height, Height = Width },
+        2 => this with { X = size.Width - X - Width, Y = size.Height - Y - Height },
+        3 => this with { X = Y, Y = size.Width - X - Width, Width = Height, Height = Width },
+        _ => this,
+    };
+
     public FieldValue Value => IsButton ? new FieldValue(Page, Index, "", IsOn) : new FieldValue(Page, Index, Text, false);
 }
 

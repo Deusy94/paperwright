@@ -23,8 +23,8 @@ internal static unsafe partial class Pdfium
     public const int AnnotationPrint = 1 << 2, AnnotationReadOnly = 1 << 6, AnnotationLocked = 1 << 7;
     /// <summary>More than the size of PDFium's FPDF_FORMFILLINFO, which is all zero here apart from its version: no callbacks.</summary>
     public const int FormInfoSize = 512;
-    public const uint SaveIncremental = 1, SaveFull = 2;
-    public const uint PermissionPrint = 1 << 2, PermissionModify = 1 << 3, PermissionAnnotate = 1 << 5, PermissionFillForms = 1 << 8;
+    public const uint SaveIncremental = 1, SaveFull = 2, SaveWithoutPassword = 3;
+    public const uint PermissionPrint = 1 << 2, PermissionModify = 1 << 3, PermissionCopy = 1 << 4, PermissionAnnotate = 1 << 5, PermissionFillForms = 1 << 8, PermissionArrangePages = 1 << 10;
     public const int FormXfa = 2;
     public const int FieldCheckBox = 2, FieldRadio = 3, FieldDropDown = 4, FieldList = 5, FieldText = 6;
     public const int FlagReadOnly = 1, FlagMultiline = 1 << 12, FlagPassword = 1 << 13, FlagNoToggle = 1 << 14, FlagEditable = 1 << 18, FlagFile = 1 << 20, FlagManyChoices = 1 << 21;
@@ -53,6 +53,8 @@ internal static unsafe partial class Pdfium
     [LibraryImport(Lib)] public static partial int FPDF_GetPageSizeByIndexF(nint document, int index, Size* size);
     [LibraryImport(Lib)] public static partial int FPDF_GetSignatureCount(nint document);
     [LibraryImport(Lib)] private static partial CULong FPDF_GetDocPermissions(nint document);
+
+    [LibraryImport(Lib)] public static partial int FPDF_GetSecurityHandlerRevision(nint document);
 
     [LibraryImport(Lib)] public static partial nint FPDF_LoadPage(nint document, int index);
     [LibraryImport(Lib)] public static partial void FPDF_ClosePage(nint page);

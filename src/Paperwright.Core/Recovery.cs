@@ -19,23 +19,61 @@ public sealed class Recovery(string folder) : IDisposable
             return content is null ? null : new Placement(Guid.NewGuid(), Page, X, Y, Width, Height, content, Angle);
         }
     }
-    public sealed record Work(string Source, long Length, DateTime Changed, Item[] Items, Dictionary<string, FieldValue>? Fields = null);
+    public sealed record Work(string Source, long Length, DateTime Changed, Item[] Items, Dictionary<string, FieldValue>? Fields = null,
+        PageItem[]? Pages = null, FileNote[]? Added = null)
+    {
+        /// <summary>What was placed, and the order of the pages if that was changed. Pages of files that are no longer the same are left out.</summary>
+        public (List<Placement> Placements, List<PageSource>? Pages, int Missing) ToState(SigningSession session, Func<string, StampImage?> image)
+        {
+            var placements = Items.Select(i => i.ToPlacement(image)).OfType<Placement>().ToList();
+            if (Pages is null) return (placements, null, Items.Length - placements.Count);
+            var files = (Added ?? []).Select(f => f.IsSame() ? Open(f.Path) : null).ToList();
+            var pages = Pages.Select(p => (p.File == 0 ? session.Pdf : files[p.File - 1]) is { } file && p.Number < file.Pages.Count ? new PageSource(file, p.Number, p.Turns) : null).ToList();
+            foreach (var (file, note) in files.Zip(Added ?? [])) if (file is not null) session.Keep(file, note.Path);
+            var kept = pages.OfType<PageSource>().ToList();
+            if (kept.Count == 0) return ([], null, Items.Length);
+            var followed = placements.Where(p => p.Page < pages.Count && pages[p.Page] is not null).Select(p => p with { Page = pages.Take(p.Page).Count(q => q is not null) }).ToList();
+            return (followed, kept, Items.Length - followed.Count + pages.Count - kept.Count);
+        }
+
+        private static PdfFile? Open(string path)
+        {
+            try { return new PdfFile(File.ReadAllBytes(path)); }
+            catch (Exception e) when (e is PdfException or PdfPasswordException or IOException or UnauthorizedAccessException) { return null; }
+        }
+    }
+
+    /// <param name="File">0 for the open PDF, and otherwise the place in the list of added files, from 1.</param>
+    public sealed record PageItem(int File, int Number, int Turns);
+    public sealed record FileNote(string Path, long Length, DateTime Changed)
+    {
+        public static FileNote Of(string path) => new FileInfo(path) is { Exists: true } file ? new(path, file.Length, file.LastWriteTimeUtc) : new(path, 0, default);
+        public bool IsSame() => Length > 0 && Of(Path) == this;
+    }
 
     private const string Prefix = "recovery-";
     private FileStream? _file;
 
     public static string DefaultFolder => Path.GetDirectoryName(ImageLibrary.DefaultFolder)!;
 
+    public static Work Describe(SigningSession session)
+    {
+        var source = new FileInfo(session.SourcePath);
+        var added = session.AddedFrom.Keys.ToList();
+        return new Work(session.SourcePath, source.Exists ? source.Length : 0, source.LastWriteTimeUtc,
+            [.. session.Placements.Select(p => new Item(p.Page, p.X, p.Y, p.Width, p.Height, p.Angle,
+                (p.Content as StampImage)?.Id, (p.Content as StampText)?.Text, (p.Content as StampMark)?.Kind, (p.Content as Outlined)?.Colour ?? default))],
+            session.Fields.ToDictionary(),
+            session.IsArranged ? [.. session.Arrangement.Select(p => new PageItem(p.File == session.Pdf ? 0 : added.IndexOf(p.File) + 1, p.Number, p.Turns))] : null,
+            session.IsArranged ? [.. added.Select(f => FileNote.Of(session.AddedFrom[f]))] : null);
+    }
+
     public void Update(SigningSession? session)
     {
         try
         {
-            if (session is not { IsDirty: true } || session.Placements.Count + session.Fields.Count == 0) { Dispose(); return; }
-            var source = new FileInfo(session.SourcePath);
-            var work = new Work(session.SourcePath, source.Exists ? source.Length : 0, source.LastWriteTimeUtc,
-                [.. session.Placements.Select(p => new Item(p.Page, p.X, p.Y, p.Width, p.Height, p.Angle,
-                    (p.Content as StampImage)?.Id, (p.Content as StampText)?.Text, (p.Content as StampMark)?.Kind, (p.Content as Outlined)?.Colour ?? default))],
-                session.Fields.ToDictionary());
+            if (session is not { IsDirty: true } || session.IsPlain) { Dispose(); return; }
+            var work = Describe(session);
             Directory.CreateDirectory(folder);
             _file ??= new FileStream(Path.Combine(folder, $"{Prefix}{Guid.NewGuid():N}.json"), FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
             _file.SetLength(0);

@@ -34,8 +34,16 @@ public sealed class ImageLibrary
     public ImageLibrary(string folder)
     {
         _folder = folder;
-        Directory.CreateDirectory(folder);
+        CreatePrivate(Path.GetDirectoryName(Path.GetFullPath(folder))!);
+        CreatePrivate(folder);
         Reload();
+    }
+
+    /// <summary>Makes a folder that nobody else on the computer can look into.</summary>
+    private static void CreatePrivate(string folder)
+    {
+        if (OperatingSystem.IsWindows()) Directory.CreateDirectory(folder); // The profile is private already.
+        else Directory.CreateDirectory(folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
     }
 
     /// <summary>Takes in what other windows have changed.</summary>

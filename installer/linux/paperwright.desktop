@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Paperwright
+GenericName=PDF editor
+Comment=Sign, fill in, arrange and print PDFs
+Exec=paperwright %f
+Icon=paperwright
+Terminal=false
+Categories=Office;Viewer;
+MimeType=application/pdf;
+Keywords=PDF;sign;signature;form;merge;split;
+StartupWMClass=Paperwright

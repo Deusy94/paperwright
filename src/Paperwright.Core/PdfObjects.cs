@@ -101,6 +101,23 @@ internal sealed class PdfObjects
         return new Raw(_file, position, SkipValue(_file, position, 0));
     }
 
+    public bool Exists(int number) => _index.TryGetValue(number, out var entry) && entry.Position != Deleted;
+
+    /// <summary>An object with, for a stream, its data exactly as stored.</summary>
+    public (Raw Value, ReadOnlyMemory<byte>? Data) LoadWithData(int number)
+    {
+        var value = Load(number) ?? Raw.From("null");
+        if (!value.IsDictionary || _index[number].Packed) return (value, null);
+        var at = SkipSpace(_file, value.End);
+        if (!StartsWith(_file, at, "stream"u8)) return (value, null);
+        at += 6;
+        if (_file[at] == '\r') at++;
+        if (_file[at] == '\n') at++;
+        var length = ToInt(Resolve(Dictionary(value)["Length"]) ?? throw new FormatException("No length."));
+        if (!StartsWith(_file, SkipSpace(_file, checked(at + length)), "endstream"u8)) throw new FormatException("The length is wrong.");
+        return (value, _file.AsMemory(at, length));
+    }
+
     private Dictionary<int, Raw> Unpack(int container)
     {
         if (_packed.TryGetValue(container, out var objects)) return objects;
@@ -120,24 +137,31 @@ internal sealed class PdfObjects
 
     // ---- Pages
 
-    public sealed record Page(Reference Id, Dictionary<string, Raw> Values, Raw? InheritedResources);
+    /// <param name="Inherited">What it does not set itself but gets from the page tree.</param>
+    public sealed record Page(Reference Id, Dictionary<string, Raw> Values, IReadOnlyDictionary<string, Raw> Inherited);
+
+    /// <summary>The nodes of the page tree, which are not pages themselves.</summary>
+    public HashSet<int> PageTreeNodes { get; } = [];
 
     public List<Page> ReadPages()
     {
         var pages = new List<Page>();
         var visited = new HashSet<int>();
-        var pending = new Stack<(Raw Node, Raw? Resources)>();
-        pending.Push((Dictionary(Trailer["Root"])["Pages"], null));
+        var pending = new Stack<(Raw Node, Dictionary<string, Raw> Inherited)>();
+        pending.Push((Dictionary(Trailer["Root"])["Pages"], []));
         while (pending.TryPop(out var next))
         {
             if (AsReference(next.Node) is not { } id || !visited.Add(id.Number)) throw new FormatException("Unusual page tree.");
             var values = Dictionary(next.Node);
             if (values.TryGetValue("Kids", out var kids))
             {
-                var resources = values.TryGetValue("Resources", out var own) ? own : next.Resources;
-                foreach (var kid in Enumerable.Reverse(Array(kids))) pending.Push((kid, resources));
+                PageTreeNodes.Add(id.Number);
+                var inherited = new Dictionary<string, Raw>(next.Inherited);
+                foreach (var name in (string[])["Resources", "MediaBox", "CropBox", "Rotate"])
+                    if (values.TryGetValue(name, out var own)) inherited[name] = own;
+                foreach (var kid in Enumerable.Reverse(Array(kids))) pending.Push((kid, inherited));
             }
-            else pages.Add(new Page(AsStored(id), values, next.Resources));
+            else pages.Add(new Page(AsStored(id), values, next.Inherited));
         }
         return pages;
     }
@@ -371,6 +395,9 @@ internal sealed class PdfObjects
             _ => (char)b,
         }));
     }
+
+    public static string DecodeName(Raw value) =>
+        value.Span is [(byte)'/', ..] ? DecodeName(value.Span[1..]) : throw new FormatException("Not a name.");
 
     public static string EncodeName(string name)
     {

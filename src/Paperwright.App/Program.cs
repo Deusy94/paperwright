@@ -16,7 +16,7 @@ internal static class Program
             {
                 RenderingMode = [Win32RenderingMode.Software],
                 CompositionMode = [Win32CompositionMode.RedirectionSurface],
-            });
+            }).With(new X11PlatformOptions { RenderingMode = [X11RenderingMode.Software] });
         builder.StartWithClassicDesktopLifetime([.. args.Where(a => a != SoftwareRendering)]);
     }
 

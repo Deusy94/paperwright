@@ -19,6 +19,11 @@
           </Button>
           <Button x:Name="SaveAsButton" Classes="tool" ToolTip.Tip="Save under another name (Ctrl+Shift+S)">Save as</Button>
           <Button x:Name="PrintButton" Classes="tool" ToolTip.Tip="Print (Ctrl+P)" AutomationProperties.Name="Print"><Path Classes="icon" Data="{StaticResource IconPrint}" /></Button>
+          <Button x:Name="PagesButton" Classes="tool" ToolTip.Tip="Show the pages to move, turn, remove or add them (F4)">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <Path Classes="icon" Data="{StaticResource IconPages}" /><TextBlock Text="Pages" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
           <Border Width="1" Background="{StaticResource Line}" Margin="6,6" />
           <Button x:Name="UndoButton" Classes="tool" ToolTip.Tip="Undo (Ctrl+Z)" AutomationProperties.Name="Undo"><Path Classes="icon" Data="{StaticResource IconUndo}" /></Button>
           <Button x:Name="RedoButton" Classes="tool" ToolTip.Tip="Redo (Ctrl+Y)" AutomationProperties.Name="Redo"><Path Classes="icon" Data="{StaticResource IconRedo}" /></Button>
@@ -93,6 +98,19 @@
           </StackPanel>
           <ScrollViewer><StackPanel x:Name="LibraryPanel" Spacing="10" /></ScrollViewer>
         </Panel>
+      </DockPanel>
+    </Border>
+
+    <Border x:Name="PagesPanel" DockPanel.Dock="Left" Width="176" BorderBrush="{StaticResource Line}" BorderThickness="0,0,1,0" IsVisible="False">
+      <DockPanel>
+        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,8,0,4">
+          <Button x:Name="TurnLeftButton" Classes="tool" ToolTip.Tip="Turn the selected pages left" AutomationProperties.Name="Turn pages left"><Path Classes="icon" Data="{StaticResource IconTurnLeft}" /></Button>
+          <Button x:Name="TurnRightButton" Classes="tool" ToolTip.Tip="Turn the selected pages right" AutomationProperties.Name="Turn pages right"><Path Classes="icon" Data="{StaticResource IconTurnRight}" /></Button>
+          <Button x:Name="DeletePagesButton" Classes="tool" ToolTip.Tip="Remove the selected pages (Delete)" AutomationProperties.Name="Remove pages"><Path Classes="icon" Data="{StaticResource IconDelete}" /></Button>
+          <Button x:Name="PagesMenuButton" Classes="tool" ToolTip.Tip="Add, save or split pages" AutomationProperties.Name="More for pages"><Path Classes="icon" Data="{StaticResource IconMore}" StrokeThickness="2.6" /></Button>
+        </StackPanel>
+        <Button x:Name="AddPagesButton" DockPanel.Dock="Bottom" Classes="plain" Margin="14,10,14,12" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" ToolTip.Tip="Add the pages of another PDF after the selected page">Add a PDF…</Button>
+        <ScrollViewer x:Name="PagesScroller" AllowAutoHide="False"><app:PageStrip x:Name="Pages" VerticalAlignment="Top" AutomationProperties.Name="Pages" /></ScrollViewer>
       </DockPanel>
     </Border>
 

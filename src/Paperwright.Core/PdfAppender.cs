@@ -94,7 +94,7 @@ internal sealed partial class PdfAppender
     private void AddToContent(PdfObjects.Page page, List<Drawing> items, Reference save)
     {
         // The page's resources may be shared with other pages, so this page gets its own list, with everything it had.
-        var resources = Entries(page.Values.TryGetValue("Resources", out var own) ? own : page.InheritedResources);
+        var resources = Entries(page.Values.TryGetValue("Resources", out var own) || page.Inherited.TryGetValue("Resources", out own) ? own : null);
         // Shared by all items. Each kind of resource has its own list of names.
         var names = new Dictionary<string, Dictionary<string, Raw>>();
 

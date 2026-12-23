@@ -195,6 +195,38 @@ public sealed class CoreTests : IDisposable
             [(byte)id, (byte)(id >> 8), (byte)type, 0, (byte)count, 0, 0, 0, (byte)value, (byte)(value >> 8), 0, 0];
     }
 
+    [Theory, InlineData("quarters.heic"), InlineData("quarters.tiff")]
+    public void Iphone_photo_and_tiff_are_read_with_the_libraries_on_linux(string name)
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Needs Linux.");
+        SKBitmap picture;
+        try { picture = LinuxImages(name); }
+        catch (PdfException e) when (e.Message.Contains("Install the package")) { Assert.Skip(e.Message); return; }
+        using (picture)
+        {
+            Assert.Equal((320, 160), (picture.Width, picture.Height));
+            Assert.True(picture.GetPixel(40, 40) is { Red: > 230, Green: < 30, Blue: < 30 });
+            Assert.True(picture.GetPixel(280, 40) is { Red: < 30, Green: > 230, Blue: < 30 });
+            Assert.True(picture.GetPixel(40, 120) is { Red: < 30, Green: < 30, Blue: > 230 });
+        }
+
+        static SKBitmap LinuxImages(string name) => SKBitmap.Decode(new ImagePreparer(Samples.Bytes(name)).Prepare(false).Png);
+    }
+
+    [Fact]
+    public void Printed_pages_are_pictures_on_the_paper_of_the_printer()
+    {
+        using var pdf = new PdfFile(Samples.Bytes("rotated.pdf"));
+        using var target = new MemoryStream();
+        var pages = new List<int>();
+        var paper = new Paper(2480, 3508, 50, 50, 2380, 3408, 300, 300); // A4
+        CupsPrinter.WritePages(pdf, new PrintChoice(new CupsPrinter("Test", "Test", true), 1, 2, 1, Sides.One), paper, target, pages.Add);
+        Assert.Equal([1, 2], pages);
+        using var printed = new PdfFile(target.ToArray());
+        Assert.Equal(2, printed.Pages.Count);
+        Assert.All(printed.Pages, p => Assert.Equal((595, 842), (Math.Round(p.Width), Math.Round(p.Height))));
+    }
+
     [Fact]
     public void Damaged_library_list_does_not_stop_the_app()
     {

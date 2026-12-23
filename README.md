@@ -1,7 +1,13 @@
 # Paperwright
 
-A Windows app for signing PDFs with an image of your signature, writing on them, filling in their forms and printing them.
+A Windows and Linux app for signing PDFs with an image of your signature, writing on them, filling in their forms, arranging their pages and printing them.
 Add your signature once and reuse it on any document. It places a picture; it is not a certificate-based (PAdES) signature.
+
+## Install
+
+- **Windows** 10 or 11: run `Paperwright-…-setup.exe`. It needs no administrator rights.
+- **Debian 12, Ubuntu 22.04, Mint 21 or newer**, 64-bit Intel or AMD: `sudo apt install ./paperwright_…_amd64.deb`
+- **Other Linux**, such as Fedora, openSUSE or Arch: unpack `paperwright-…-linux-x64.tar.gz` and run `sh install.sh` in it, which adds Paperwright to your applications menu. `sh install.sh remove` takes it away.
 
 ## Use
 
@@ -22,16 +28,21 @@ Text can be in any language written with Latin, Greek or Cyrillic letters. It st
 **Forms**: fields that can be filled in are tinted blue. Click one to type, tick or choose, and press Tab to go to the next.
 Paperwright does not run the scripts in a form, so totals are not worked out, and forms in the dynamic XFA format cannot be filled in.
 
+**Pages** (F4) shows small pictures of all pages. Drag them to another place, turn them, or press Delete to remove them. Ctrl and Shift select several.
+**Add a PDF** puts the pages of another file after the selected one; you can also drop a PDF there. The **…** menu saves the selected pages as a new file, or splits the PDF into one file per page.
+Signatures, text and form values stay on their pages, and everything can be undone. Removed pages are really gone from the saved file.
+
 **Print** (Ctrl+P) prints what is on the screen, saved or not.
 
-The library is in `%APPDATA%\Paperwright\Library`. The **…** button next to **My images** encrypts the images with a password.
+The library is in `%APPDATA%\Paperwright\Library`, or `~/.config/Paperwright/Library` on Linux. The **…** button next to **My images** encrypts the images with a password.
 It is asked for once each time the app starts, and it cannot be recovered.
 
-Pictures can be PNG, JPG, BMP, GIF, WebP or TIFF, and HEIC (iPhone photos) when Windows has the HEIF and HEVC extensions from the Microsoft Store.
+Pictures can be PNG, JPG, BMP, GIF, WebP or TIFF, and HEIC (iPhone photos).
+HEIC needs the HEIF and HEVC extensions from the Microsoft Store on Windows, and the package `libheif-plugin-libde265` (Debian, Ubuntu, Mint) or `libheif-freeworld` (Fedora, from RPM Fusion) on Linux.
 
-If the app stops unexpectedly, it offers to put unsaved work back the next time it starts. Errors are noted in `%APPDATA%\Paperwright\errors.log`, which never leaves the computer.
+If the app stops unexpectedly, it offers to put unsaved work back the next time it starts. Errors are noted in `errors.log` beside the library folder, which never leaves the computer.
 
-If the window stays black because of a graphics driver, start it with `Paperwright.exe --software-rendering`.
+If the window stays black because of a graphics driver, start it with `--software-rendering`.
 
 ## Build
 
@@ -44,13 +55,18 @@ Needs the [.NET 10 SDK](https://dotnet.microsoft.com/download).
 The last command makes `dist/Paperwright.exe`, one file that needs nothing installed.
 To make the installer from it, use [NSIS](https://nsis.sourceforge.io) 3:
 
-    makensis -DVERSION=0.4.0 installer/Paperwright.nsi
+    makensis -DVERSION=0.5.0 installer/Paperwright.nsi
+
+For Linux, this makes the `.deb` and `.tar.gz` packages in `dist`, and has to run on Linux:
+
+    dotnet publish src/Paperwright.App -c Release -r linux-x64 -o dist/linux-x64
+    installer/linux/build.sh 0.5.0
 
 ## Layout
 
 - `src/Paperwright.Core`: PDF reading and writing (PDFium), image clean-up, the library, undo and saving. No user interface.
-- `src/Paperwright.App`: the windows. `DocumentView` draws the pages, handles the mouse, and has the text boxes for typing and forms.
-- `installer`: the Windows setup program.
+- `src/Paperwright.App`: the windows. `DocumentView` draws the pages, handles the mouse, and has the text boxes for typing and forms. `PageStrip` is the panel with small pages.
+- `installer`: the Windows setup program and the Linux packages.
 - `tests/Paperwright.Tests`: checks saved PDFs pixel by pixel, and drives the real windows with a simulated mouse.
 
 ### How saving works
@@ -62,9 +78,15 @@ To make the installer from it, use [NSIS](https://nsis.sourceforge.io) 3:
 - Each result is reopened before it is written to disk. Everything must be where it was placed, form fields must have their new values, and pages are drawn and compared with the original: up to 20 of them, or all when PDFium wrote the file. If something else changed, nothing is saved.
 - Each save starts from the original, so saving twice does not add anything twice.
 
+When pages were moved, turned, removed or added, a new file is written instead (`PdfArranger`):
+
+- Only what the remaining pages use is copied, so nothing of a removed page stays behind. Bookmarks to removed pages go too.
+- The new file has no password, and certificate-based signatures in it are no longer valid. The app says so.
+- Form fields of an added PDF become part of the page, and can no longer be filled in.
+
 ### How printing works
 
-Pages are drawn at up to 300 dots per inch and sent to the printer as pictures (`PrintJob`), at their real size or smaller if the paper requires it.
+Pages are drawn at up to 300 dots per inch and sent to the printer as pictures (`PrintJob` on Windows, `CupsPrinter` on Linux), at their real size or smaller if the paper requires it.
 
 ## Licence
 

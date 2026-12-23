@@ -10,6 +10,12 @@ public sealed class PdfException(string message) : Exception(message);
 /// <summary>Page size in points (1/72 inch), as the reader sees the page, after any page rotation.</summary>
 public readonly record struct PageSize(double Width, double Height);
 
+/// <summary>A page of the arranged document: a page of an open PDF, with a number of quarter turns clockwise.</summary>
+public sealed record PageSource(PdfFile File, int Number, int Turns = 0)
+{
+    public PageSize Size => File.Pages[Number] is var size && Turns % 2 == 0 ? size : new PageSize(size.Height, size.Width);
+}
+
 /// <summary>An open PDF, held in memory so the file on disk is never locked. It is never changed: see <see cref="Compose"/>.</summary>
 public sealed unsafe class PdfFile : IDisposable
 {
@@ -25,6 +31,12 @@ public sealed unsafe class PdfFile : IDisposable
     public bool MayModify { get; }
     public bool MayFill { get; }
     public bool MayPrint { get; }
+    /// <summary>Whether pages may be moved, turned, removed and added.</summary>
+    public bool MayArrange { get; }
+    /// <summary>Whether pages may be put into another PDF.</summary>
+    public bool MayCopy { get; }
+    /// <summary>True when the file is encrypted, also if it opens without a password.</summary>
+    public bool IsEncrypted { get; }
     /// <summary>True for a form in a format (dynamic XFA) that few programs can show.</summary>
     public bool HasUnsupportedForm { get; }
     /// <summary>True when the PDF carries a certificate-based signature, which any change will affect.</summary>
@@ -62,6 +74,9 @@ public sealed unsafe class PdfFile : IDisposable
             MayModify = Pdfium.Allows(_document, Pdfium.PermissionModify);
             MayFill = Pdfium.Allows(_document, Pdfium.PermissionModify | Pdfium.PermissionAnnotate | Pdfium.PermissionFillForms);
             MayPrint = Pdfium.Allows(_document, Pdfium.PermissionPrint);
+            MayArrange = Pdfium.Allows(_document, Pdfium.PermissionModify | Pdfium.PermissionArrangePages);
+            MayCopy = Pdfium.Allows(_document, Pdfium.PermissionCopy);
+            IsEncrypted = Pdfium.FPDF_GetSecurityHandlerRevision(_document) >= 0;
             HasUnsupportedForm = Pdfium.FPDF_GetFormType(_document) == Pdfium.FormXfa;
             HasDigitalSignature = Pdfium.FPDF_GetSignatureCount(_document) > 0;
         }
@@ -225,6 +240,89 @@ public sealed unsafe class PdfFile : IDisposable
 
     private static Drawing AsPicture(Drawing item) =>
         item.Content is Outlined outlined ? item with { Content = outlined.ToImage(Math.Sqrt(item.C * item.C + item.D * item.D)) } : item;
+
+    /// <summary>Makes a new PDF of these pages. The bookmarks, form and properties are those of <paramref name="main"/>. It has no password.</summary>
+    public static byte[] Arrange(PdfFile main, IReadOnlyList<PageSource> pages)
+    {
+        const int pagesToCompare = 20;
+        List<PdfFile> files = [main, .. pages.Select(p => p.File).Distinct().Where(f => f != main)];
+        if (!main.MayArrange || files.Skip(1).Any(f => !f.MayCopy)) throw new PdfException("The author of this PDF does not allow changes to its pages.");
+        var arranged = pages.Select(p => new ArrangedPage(files.IndexOf(p.File), p.Number, p.Turns)).ToList();
+        // Protected and damaged files are first stored in a plain way by PDFium.
+        foreach (var plain in (bool[])[false, true])
+        {
+            byte[] result;
+            try { result = PdfArranger.Arrange([.. files.Select(f => plain || !f.IsPlain() ? f.ToPlain() : f._bytes)], arranged); }
+            catch (FormatException) { continue; }
+            if (IsRight(result, plain)) return result;
+        }
+        throw new PdfException("The pages could not be arranged without changing how they look, so nothing was saved.");
+
+        bool IsRight(byte[] result, bool plain)
+        {
+            try
+            {
+                using var check = new PdfFile(result);
+                if (check.Pages.Count != pages.Count) return false;
+                for (var i = 0; i < pages.Count; i++)
+                    if (Math.Abs(check.Pages[i].Width - pages[i].Size.Width) > 0.01 || Math.Abs(check.Pages[i].Height - pages[i].Size.Height) > 0.01) return false;
+                var step = Math.Max(1, (double)pages.Count / pagesToCompare);
+                for (double i = 0; i < pages.Count; i += step)
+                    {
+                    var expected = pages[(int)i];
+                    // PDFium draws the edges and arrows of empty fields a little differently once they are pictures.
+                    var ignored = plain && expected.File != main ? expected.File.FieldsOn(expected.Number).Where(f => f.Text.Length == 0 || f.Kind == FieldKind.DropDown) : [];
+                    if (!LooksLike(check, (int)i, expected, [.. ignored.Select(f => f.Turned(expected.Turns, expected.File.Pages[expected.Number]))])) return false;
+                }
+                return true;
+            }
+            catch (Exception e) when (e is PdfException or PdfPasswordException) { return false; }
+        }
+    }
+
+    private static bool LooksLike(PdfFile result, int number, PageSource expected, List<Field> ignored)
+    {
+        const int longestSide = 900, visible = 64;
+        var (width, height) = PixelSize(expected.Size, longestSide);
+        byte[] before = new byte[width * height * 4], after = new byte[before.Length];
+        fixed (byte* data = before) expected.File.Render(expected.Number, (nint)data, width, height, width * 4, expected.Turns);
+        fixed (byte* data = after) result.Render(number, (nint)data, width, height, width * 4);
+        // A turned page is drawn in another order, which moves some edges by a hair.
+        var allowed = expected.Turns == 0 ? 3 : width * height / 200;
+        var different = 0;
+        var scale = width / expected.Size.Width;
+        for (var i = 0; i < before.Length; i += 4)
+            if (Math.Abs(before[i] - after[i]) > visible || Math.Abs(before[i + 1] - after[i + 1]) > visible || Math.Abs(before[i + 2] - after[i + 2]) > visible)
+            {
+                double x = i / 4 % width / scale, y = i / 4 / width / scale;
+                const double edge = 2;
+                if (!ignored.Any(f => x > f.X - edge && x < f.X + f.Width + edge && y > f.Y - edge && y < f.Y + f.Height + edge) && ++different > allowed) return false;
+            }
+        return true;
+    }
+
+    private static (int Width, int Height) PixelSize(PageSize size, int longestSide)
+    {
+        var scale = longestSide / Math.Max(size.Width, size.Height);
+        return (Math.Max(1, (int)(size.Width * scale)), Math.Max(1, (int)(size.Height * scale)));
+    }
+
+    /// <summary>Whether our own code reads this file, and in the same way as PDFium.</summary>
+    private bool IsPlain()
+    {
+        try { return new PdfObjects(_bytes).ReadPages().Count == Pages.Count; }
+        catch (Exception e) when (e is FormatException or OverflowException or IndexOutOfRangeException or ArgumentException
+            or KeyNotFoundException or InvalidOperationException or InvalidDataException) { return false; }
+    }
+
+    private byte[] ToPlain()
+    {
+        lock (Pdfium.Gate)
+        {
+            ObjectDisposedException.ThrowIf(_document == 0, this);
+            return Pdfium.Save(_document, Pdfium.SaveWithoutPassword) ?? throw new PdfException("This PDF is too damaged to arrange its pages.");
+        }
+    }
 
     /// <summary>Works out where each image goes in PDF space, which handles rotated and cropped pages.</summary>
     /// <param name="covered">Pages where a form field or note would hide part of an image, unless the image is a stamp above it.</param>

@@ -8,6 +8,7 @@ using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
 using Paperwright.Core;
+using System.Runtime.Versioning;
 
 namespace Paperwright.App;
 
@@ -78,6 +79,16 @@ public partial class MainWindow : Window
             SelectionMenu().ShowAt(Document, true);
             e.Handled = true;
         };
+        Pages.Attach(Document);
+        PagesButton.Click += (_, _) => TogglePages();
+        TurnLeftButton.Click += (_, _) => Pages.Turn(-1);
+        TurnRightButton.Click += (_, _) => Pages.Turn(1);
+        DeletePagesButton.Click += (_, _) => Pages.Remove();
+        AddPagesButton.Click += async (_, _) => await AddPagesAsync();
+        PagesMenuButton.Click += (_, _) => PagesMenu().ShowAt(PagesMenuButton);
+        Pages.ContextRequested += (_, e) => { if (Document.Session is not null) PagesMenu().ShowAt(Pages, true); e.Handled = true; };
+        Pages.PageChosen += ShowPage;
+        Pages.SelectionChanged += UpdatePageTools;
         NoticeClose.Click += (_, _) => Notice.IsVisible = false;
 
         Document.StateChanged += UpdateState;
@@ -101,7 +112,9 @@ public partial class MainWindow : Window
         AddHandler(DragDrop.DropEvent, async (_, e) =>
         {
             if (DroppedFile(e) is not { } path) return;
-            if (IsPdf(path)) await OpenDocumentAsync(path);
+            if (IsPdf(path) && Pages.IsEffectivelyVisible && new Rect(Pages.Bounds.Size).Contains(e.GetPosition(Pages)) && Document.Session is not null)
+                await AddPagesAsync(path, Pages.DropPlace(e.GetPosition(Pages)));
+            else if (IsPdf(path)) await OpenDocumentAsync(path);
             else await ImportImageAsync(path);
         });
         Closing += OnClosing;
@@ -131,33 +144,30 @@ public partial class MainWindow : Window
     public async Task OpenDocumentAsync(string path)
     {
         if (!await ConfirmLeaveAsync()) return;
-        SigningSession session;
-        string? password = null;
-        while (true)
-        {
-            try
-            {
-                session = await Task.Run(() => new SigningSession(path, password));
-                break;
-            }
-            catch (PdfPasswordException e)
-            {
-                password = await MessageDialog.AskPasswordAsync(this, Path.GetFileName(path), e.Message);
-                if (password is null) return;
-            }
-            catch (Exception e) when (e is PdfException or IOException or UnauthorizedAccessException)
-            {
-                await MessageDialog.ShowAsync(this, "This PDF could not be opened", e.Message);
-                return;
-            }
-        }
+        if (await ReadAsync(path, password => new SigningSession(path, password)) is not { } session) return;
 
         _recent.Add(session.SourcePath);
         ShowRecent();
         var previous = Document.Session;
         session.Changed += () => _recovery?.Update(session);
+        var told = false;
+        session.Changed += () =>
+        {
+            if (told || !session.IsArranged || !session.Pdf.HasDigitalSignature && !session.Pdf.IsEncrypted) return;
+            told = true;
+            ShowNotice(session.Pdf.HasDigitalSignature ? "With its pages changed, the certificate-based digital signature in this PDF will no longer be valid."
+                : "With its pages changed, the PDF you save will no longer be protected by a password or by its author's limits.");
+        };
         _recovery?.Update(session); // The work on the previous document was saved or given up.
         Document.Load(session);
+        var arrangement = session.Arrangement;
+        session.Changed += () =>
+        {
+            // After the view has taken over the pages. The widest one may be another now.
+            if (ReferenceEquals(arrangement, session.Arrangement)) return;
+            arrangement = session.Arrangement;
+            if (_fitWidth) FitWidth();
+        };
         previous?.Dispose();
         Scroller.Offset = default;
         FitWidth();
@@ -169,6 +179,26 @@ public partial class MainWindow : Window
             : null;
         if (notice is null) Notice.IsVisible = false;
         else ShowNotice(notice);
+    }
+
+    /// <summary>Opens a PDF, asking for its password if needed. Tells the user when it cannot be opened, and then returns null.</summary>
+    private async Task<T?> ReadAsync<T>(string path, Func<string?, T> open) where T : class
+    {
+        string? password = null;
+        while (true)
+        {
+            try { return await Task.Run(() => open(password)); }
+            catch (PdfPasswordException e)
+            {
+                password = await MessageDialog.AskPasswordAsync(this, Path.GetFileName(path), e.Message);
+                if (password is null) return null;
+            }
+            catch (Exception e) when (e is PdfException or IOException or UnauthorizedAccessException)
+            {
+                await MessageDialog.ShowAsync(this, "This PDF could not be opened", e.Message);
+                return null;
+            }
+        }
     }
 
     private void ShowNotice(string text)
@@ -251,19 +281,16 @@ public partial class MainWindow : Window
     private async Task PrintAsync()
     {
         Document.FinishEditing();
-        if (Document.Session is not { Pdf.MayPrint: true } session || _saving || _printing || !OperatingSystem.IsWindows()) return;
+        if (Document.Session is not { Pdf.MayPrint: true } session || _saving || _printing) return;
         _printing = true;
         UpdateState();
         var done = "";
         try
         {
             using var pdf = session.IsPlain ? null : session.OpenComposed(await session.ComposeAsync());
-            using var job = PrintJob.Ask(TryGetPlatformHandle()?.Handle ?? 0, Path.GetFileName(session.OutputPath ?? session.SourcePath), session.Pdf.Pages.Count);
-            if (job is null) return;
-            var count = job.PageCount;
-            var progress = new Progress<int>(page => { if (_printing) StatusText.Text = $"Printing page {page} of {count}…"; });
-            StatusText.Text = "Printing…";
-            await Task.Run(() => { if (OperatingSystem.IsWindows()) job.Print(pdf ?? session.Pdf, ((IProgress<int>)progress).Report); });
+            var name = Path.GetFileName(session.OutputPath ?? session.SourcePath);
+            var count = OperatingSystem.IsWindows() ? await PrintOnWindowsAsync(pdf ?? session.Pdf, name) : await PrintOnLinuxAsync(pdf ?? session.Pdf, name);
+            if (count == 0) return;
             done = count == 1 ? "1 page was sent to the printer." : $"{count} pages were sent to the printer.";
         }
         catch (PdfException e) { await MessageDialog.ShowAsync(this, "The PDF could not be printed", e.Message); }
@@ -275,22 +302,50 @@ public partial class MainWindow : Window
         }
     }
 
+    /// <returns>How many pages were printed, and 0 when the user cancelled.</returns>
+    [SupportedOSPlatform("windows")]
+    private async Task<int> PrintOnWindowsAsync(PdfFile pdf, string name)
+    {
+        using var job = PrintJob.Ask(TryGetPlatformHandle()?.Handle ?? 0, name, pdf.Pages.Count);
+        if (job is null) return 0;
+        var pageDone = ShowPrinting(job.PageCount);
+        await Task.Run(() => job.Print(pdf, pageDone));
+        return job.PageCount;
+    }
+
+    private async Task<int> PrintOnLinuxAsync(PdfFile pdf, string name)
+    {
+        StatusText.Text = "Looking for printers…";
+        var printers = await Task.Run(CupsPrinter.All);
+        if (printers.Count == 0) throw new PdfException("No printer was found. Add one in the settings of your system.");
+        if (await new PrintWindow(printers, pdf.Pages.Count).ShowDialog<PrintChoice?>(this) is not { } choice) return 0;
+        var pageDone = ShowPrinting(choice.PageCount);
+        await Task.Run(() => CupsPrinter.Print(pdf, name, choice, pageDone));
+        return choice.PageCount;
+    }
+
+    private Action<int> ShowPrinting(int count)
+    {
+        StatusText.Text = "Printing…";
+        return ((IProgress<int>)new Progress<int>(page => { if (_printing) StatusText.Text = $"Printing page {page} of {count}…"; })).Report;
+    }
+
     /// <summary>Offers to put back unsaved work after the app stopped unexpectedly.</summary>
     public async Task OfferRecoveryAsync()
     {
         if (_recoveryFolder is null || Recovery.Take(_recoveryFolder) is not { } work) return;
         int count = work.Items.Length, filled = work.Fields?.Count ?? 0;
         var had = string.Join(" and ", ((string[])[count == 0 ? "" : count == 1 ? "1 item on its pages" : $"{count} items on its pages",
-            filled == 0 ? "" : filled == 1 ? "1 filled-in field" : $"{filled} filled-in fields"]).Where(t => t.Length > 0));
+            filled == 0 ? "" : filled == 1 ? "1 filled-in field" : $"{filled} filled-in fields", work.Pages is null ? "" : "changes to its pages"]).Where(t => t.Length > 0));
         if (await MessageDialog.ShowAsync(this, "Restore your unsaved work?",
-            $"Paperwright stopped before {Path.GetFileName(work.Source)} was saved. It had {had}.", "Restore", "Discard") != 0) return;
+            $"Paperwright stopped before {Path.GetFileName(work.Source)} was saved. Not saved yet: {had}.", "Restore", "Discard") != 0) return;
         await OpenDocumentAsync(work.Source);
         if (Document.Session is not { } session || session.SourcePath != work.Source) return;
         if (work.Items.Any(i => i.ImageId is not null) && !await UnlockAsync()) return;
         var images = _library.Items.ToDictionary(i => i.Image.Id, i => i.Image);
-        session.Restore(work.Items.Select(i => i.ToPlacement(images.GetValueOrDefault)).OfType<Placement>(), work.Fields);
-        var missing = count - session.Placements.Count;
-        if (missing > 0) StatusText.Text = $"{missing} of {count} images are no longer in the library and could not be put back.";
+        var (placements, pages, missing) = await Task.Run(() => work.ToState(session, images.GetValueOrDefault));
+        session.Restore(placements, work.Fields, pages);
+        if (missing > 0) StatusText.Text = missing == 1 ? "1 image or page is no longer there and could not be put back." : $"{missing} images or pages are no longer there and could not be put back.";
     }
 
     public async void ShowUnexpectedError(Exception error)
@@ -341,7 +396,7 @@ public partial class MainWindow : Window
     private async Task UnprotectAsync()
     {
         if (!await UnlockAsync()) return;
-        if (await MessageDialog.ShowAsync(this, "Remove the password?", "Anyone who can use your Windows account will be able to copy your images.", "Remove password", "Cancel") != 0) return;
+        if (await MessageDialog.ShowAsync(this, "Remove the password?", "Anyone who can use your account on this computer will be able to copy your images.", "Remove password", "Cancel") != 0) return;
         _library.Unprotect();
         ShowLibrary();
     }
@@ -538,6 +593,11 @@ public partial class MainWindow : Window
             e.Handled = true;
             action();
         }
+        else if (e.Key == Key.F4 && e.KeyModifiers == KeyModifiers.None)
+        {
+            TogglePages();
+            e.Handled = true;
+        }
         else if (e.Key == Key.Escape && Document.Placing is not null)
         {
             Document.StopPlacing(); // Works wherever the focus is.
@@ -552,7 +612,6 @@ public partial class MainWindow : Window
         Welcome.IsVisible = !open;
         SaveButton.IsEnabled = open && session!.IsDirty && !_saving;
         SaveAsButton.IsEnabled = open && !_saving;
-        PrintButton.IsVisible = OperatingSystem.IsWindows();
         PrintButton.IsEnabled = session?.Pdf.MayPrint == true && !_saving && !_printing;
         SelectionPanel.IsVisible = Document.Selected is not null;
         SelectionTitle.Text = Document.Selected?.Content switch { StampText => "Selected text", StampMark => "Selected mark", _ => "Selected image" };
@@ -561,7 +620,7 @@ public partial class MainWindow : Window
         SizePanel.IsVisible = style?.Size is not null;
         SizeLabel.Text = $"{style?.Size:0.#} pt";
         foreach (var swatch in Swatches.Children) swatch.Classes.Set("chosen", swatch.Tag is Ink colour && colour == style?.Colour);
-        EveryPageButton.IsVisible = session?.Pdf.Pages.Count > 1;
+        EveryPageButton.IsVisible = session?.Pages.Count > 1;
         UndoButton.IsEnabled = session?.CanUndo == true;
         RedoButton.IsEnabled = session?.CanRedo == true;
         ZoomInButton.IsEnabled = ZoomOutButton.IsEnabled = FitButton.IsEnabled = open;
@@ -582,6 +641,8 @@ public partial class MainWindow : Window
             : Document.Selected is { Content: StampText } ? "Double-click to change the text. Drag to move, a corner to resize, or the round handle to turn. Delete removes."
             : Document.Selected is not null ? "Drag to move, a corner to resize, or the round handle to turn. Arrow keys move in small steps, Delete removes."
             : session!.SourcePath;
+        PagesButton.IsEnabled = open;
+        UpdatePageTools();
         UpdatePageNumber();
     }
 
@@ -591,7 +652,8 @@ public partial class MainWindow : Window
     {
         PagePanel.IsVisible = Document.Session is not null;
         if (Document.Session is not { } session) return;
-        PageCount.Text = $"of {session.Pdf.Pages.Count}";
+        PageCount.Text = $"of {session.Pages.Count}";
+        Pages.ShowCurrent(CurrentPage);
         if (!PageBox.IsFocused) PageBox.Text = (CurrentPage + 1).ToString();
     }
 
@@ -600,12 +662,161 @@ public partial class MainWindow : Window
         if (e.Key is not (Key.Enter or Key.Escape) || Document.Session is not { } session) return;
         if (e.Key == Key.Enter && int.TryParse(PageBox.Text, out var number))
         {
-            var page = Math.Clamp(number, 1, session.Pdf.Pages.Count) - 1;
-            Scroller.Offset = new Vector(Scroller.Offset.X, Math.Max(0, Document.PageTop(page) - 12));
+            var page = Math.Clamp(number, 1, session.Pages.Count) - 1;
+            ShowPage(page);
         }
         e.Handled = true;
         Document.Focus();
         UpdatePageNumber();
+    }
+
+    // ---- Pages
+
+    public void TogglePages()
+    {
+        PagesPanel.IsVisible = !PagesPanel.IsVisible;
+        PagesButton.Classes.Set("on", PagesPanel.IsVisible);
+        if (!PagesPanel.IsVisible) return;
+        if (Pages.Selected.Count == 0 && Document.Session is not null) Pages.Select([CurrentPage]);
+        Pages.Focus();
+    }
+
+    private void ShowPage(int page) => Scroller.Offset = new Vector(Scroller.Offset.X, Math.Max(0, Document.PageTop(page) - 12));
+
+    private void UpdatePageTools()
+    {
+        var may = Document.Session?.Pdf.MayArrange == true && !_saving && !_printing;
+        AddPagesButton.IsEnabled = may;
+        TurnLeftButton.IsEnabled = TurnRightButton.IsEnabled = may && Pages.Selected.Count > 0;
+        DeletePagesButton.IsEnabled = may && Pages.Selected.Count > 0 && Pages.Selected.Count < Document.Session!.Pages.Count;
+        PagesMenuButton.IsEnabled = Document.Session is not null;
+    }
+
+    private async Task AddPagesAsync()
+    {
+        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { Title = "Add the pages of a PDF", FileTypeFilter = [PdfType], AllowMultiple = true });
+        var before = Pages.Selected.Count > 0 ? Pages.Selected.Max() + 1 : (int?)null;
+        foreach (var path in files.Select(f => f.TryGetLocalPath()).OfType<string>()) before = await AddPagesAsync(path, before ?? Document.Session!.Pages.Count);
+    }
+
+    /// <returns>The place after the added pages.</returns>
+    public async Task<int> AddPagesAsync(string path, int before)
+    {
+        Document.FinishEditing();
+        if (Document.Session is not { Pdf.MayArrange: true } session) return before;
+        if (await ReadAsync(path, password => new PdfFile(File.ReadAllBytes(path), password)) is not { } added) return before;
+        try
+        {
+            if (Document.Session != session) throw new PdfException("Another PDF was opened meanwhile.");
+            session.AddPages(added, path, before);
+        }
+        catch (PdfException e)
+        {
+            added.Dispose();
+            await MessageDialog.ShowAsync(this, "These pages could not be added", e.Message);
+            return before;
+        }
+        Pages.Select(Enumerable.Range(before, added.Pages.Count));
+        ShowPage(before);
+        return before + added.Pages.Count;
+    }
+
+    private MenuFlyout PagesMenu()
+    {
+        var session = Document.Session!;
+        var selected = Pages.Selected.Count;
+        var may = session.Pdf.MayArrange;
+        var menu = new MenuFlyout();
+        Add("Turn left", () => Pages.Turn(-1), may && selected > 0);
+        Add("Turn right", () => Pages.Turn(1), may && selected > 0);
+        Add("Remove", Pages.Remove, may && selected > 0 && selected < session.Pages.Count, new KeyGesture(Key.Delete));
+        menu.Items.Add(new Separator());
+        Add("Add a PDF…", async () => await AddPagesAsync(), may);
+        Add(selected == 1 ? "Save this page as…" : $"Save these {selected} pages as…", async () => await SavePagesAsync(), may && selected > 0);
+        Add("Split into one file per page…", async () => await SplitAsync(), may && session.Pages.Count > 1);
+        menu.Items.Add(new Separator());
+        Add("Select all", Pages.SelectAll, true, new KeyGesture(Key.A, KeyModifiers.Control));
+        return menu;
+
+        void Add(string text, Action action, bool enabled, KeyGesture? gesture = null)
+        {
+            var item = new MenuItem { Header = text, IsEnabled = enabled, InputGesture = gesture };
+            item.Click += (_, _) => action();
+            menu.Items.Add(item);
+        }
+    }
+
+    private async Task SavePagesAsync()
+    {
+        Document.FinishEditing();
+        if (Document.Session is not { } session) return;
+        var pages = Pages.Selected.ToList();
+        var name = Path.GetFileNameWithoutExtension(session.SourcePath);
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "Save the selected pages",
+            SuggestedStartLocation = await StorageProvider.TryGetFolderFromPathAsync(Path.GetDirectoryName(session.SourcePath)!),
+            SuggestedFileName = pages.Count == 1 ? $"{name}-page-{pages[0] + 1}.pdf" : $"{name}-pages.pdf",
+            DefaultExtension = "pdf",
+            FileTypeChoices = [PdfType],
+            ShowOverwritePrompt = true,
+        });
+        if (file?.TryGetLocalPath() is { } path) await SavePagesAsync([(path, pages)], $"Saved to {path}");
+    }
+
+    private async Task SplitAsync()
+    {
+        Document.FinishEditing();
+        if (Document.Session is not { } session) return;
+        var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = "Where should the pages go?" });
+        if (folders.FirstOrDefault()?.TryGetLocalPath() is not { } folder) return;
+        await SplitAsync(folder);
+    }
+
+    /// <summary>Saves each page as a file of its own. Files that are there already are not replaced.</summary>
+    public async Task SplitAsync(string folder)
+    {
+        var session = Document.Session!;
+        var digits = session.Pages.Count.ToString().Length;
+        var files = Enumerable.Range(0, session.Pages.Count)
+            .Select(i => (Path.Combine(folder, $"{Path.GetFileNameWithoutExtension(session.SourcePath)}-{(i + 1).ToString().PadLeft(digits, '0')}.pdf"), new List<int> { i })).ToList();
+        if (files.FirstOrDefault(f => File.Exists(f.Item1)).Item1 is { } there)
+        {
+            await MessageDialog.ShowAsync(this, "The pages were not saved", $"{there} is already there. Choose an empty folder.");
+            return;
+        }
+        await SavePagesAsync(files, $"Saved {files.Count} files to {folder}");
+    }
+
+    private async Task SavePagesAsync(IReadOnlyList<(string Path, List<int> Pages)> files, string done)
+    {
+        if (_saving) return;
+        var session = Document.Session!;
+        _saving = true;
+        UpdateState();
+        var saved = false;
+        var written = 0;
+        try
+        {
+            foreach (var (path, pages) in files)
+            {
+                var bytes = await session.ComposePagesAsync(pages);
+                await Task.Run(() => AtomicFile.Write(path, bytes));
+                written++;
+                if (files.Count > 1) StatusText.Text = $"Saving page {written} of {files.Count}…";
+            }
+            saved = true;
+        }
+        catch (Exception e) when (e is PdfException or IOException or UnauthorizedAccessException)
+        {
+            await MessageDialog.ShowAsync(this, "The pages could not be saved", written == 0 ? e.Message : $"{e.Message}\n\n{written} of {files.Count} files were saved before that.");
+        }
+        finally
+        {
+            _saving = false;
+            UpdateState();
+            if (saved) StatusText.Text = done;
+        }
     }
 
     // ---- What is selected
@@ -631,7 +842,7 @@ public partial class MainWindow : Window
 
     private MenuFlyout SelectionMenu()
     {
-        var everyPage = new MenuItem { Header = "Put on every page", IsEnabled = Document.Session!.Pdf.Pages.Count > 1 };
+        var everyPage = new MenuItem { Header = "Put on every page", IsEnabled = Document.Session!.Pages.Count > 1 };
         everyPage.Click += (_, _) => RepeatOnEveryPage();
         var duplicate = new MenuItem { Header = "Duplicate", InputGesture = new KeyGesture(Key.D, KeyModifiers.Control) };
         duplicate.Click += (_, _) => Document.DuplicateSelected();

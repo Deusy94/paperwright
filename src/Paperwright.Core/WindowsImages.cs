@@ -3,13 +3,10 @@ using SkiaSharp;
 
 namespace Paperwright.Core;
 
-/// <summary>Reads the kinds of picture that Skia does not, such as TIFF and iPhone photos (HEIC), with the decoders in Windows.</summary>
+/// <summary>Reads pictures with the decoders in Windows.</summary>
 /// <remarks>Calls the Windows Imaging Component by position in its interfaces, as listed in wincodec.h.</remarks>
 internal static unsafe partial class WindowsImages
 {
-    private const string Unreadable = "This is not an image Paperwright can read. Use a JPG or PNG file.";
-    private const long MaxPixels = 200_000_000;
-
     [LibraryImport("ole32")]
     private static partial int CoCreateInstance(in Guid type, nint outer, uint context, in Guid contract, out nint instance);
 
@@ -19,7 +16,6 @@ internal static unsafe partial class WindowsImages
 
     public static SKBitmap Decode(byte[] file)
     {
-        if (!OperatingSystem.IsWindows()) throw new PdfException(Unreadable);
         nint factory = 0, stream = 0, decoder = 0, frame = 0, converter = 0;
         SKBitmap? bitmap = null;
         try
@@ -36,7 +32,7 @@ internal static unsafe partial class WindowsImages
                 Check(((delegate* unmanaged[Stdcall]<nint, nint, Guid*, int, nint, double, int, int>)Method(converter, 8))(converter, frame, &format, 0, 0, 0, 0)); // Initialize
                 uint width, height;
                 Check(((delegate* unmanaged[Stdcall]<nint, uint*, uint*, int>)Method(converter, 3))(converter, &width, &height)); // GetSize
-                if ((long)width * height is <= 0 or > MaxPixels) throw new PdfException("This image is too large.");
+                if ((long)width * height is <= 0 or > SystemImages.MaxPixels) throw new PdfException(SystemImages.TooLarge);
                 bitmap = new SKBitmap(new SKImageInfo((int)width, (int)height, SKColorType.Bgra8888, SKAlphaType.Premul));
                 Check(((delegate* unmanaged[Stdcall]<nint, nint, uint, uint, nint, int>)Method(converter, 7))(
                     converter, 0, (uint)bitmap.RowBytes, (uint)bitmap.ByteCount, bitmap.GetPixels())); // CopyPixels
@@ -57,13 +53,11 @@ internal static unsafe partial class WindowsImages
         void Check(int result)
         {
             if (result >= 0) return;
-            throw new PdfException(IsHeic(file)
+            throw new PdfException(SystemImages.IsHeic(file)
                 ? "Windows cannot open this iPhone photo (HEIC). Install “HEIF Image Extensions” and “HEVC Video Extensions” from the Microsoft Store, or save the photo as JPG."
-                : Unreadable);
+                : SystemImages.Unreadable);
         }
     }
 
     private static nint Method(nint instance, int position) => (*(nint**)instance)[position];
-
-    private static bool IsHeic(byte[] file) => file.Length > 12 && file.AsSpan(4, 4).SequenceEqual("ftyp"u8);
 }

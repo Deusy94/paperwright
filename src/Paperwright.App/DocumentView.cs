@@ -34,8 +34,10 @@ public sealed partial class DocumentView : Decorator
     private enum DragKind { Move, Resize, Turn }
     private sealed record Drag(DragKind Kind, Placement Start, Point From, bool Left = false, bool Top = false);
 
-    private readonly Dictionary<int, RenderedPage> _rendered = [];
-    private readonly HashSet<int> _rendering = [];
+    private readonly Dictionary<PageSource, RenderedPage> _rendered = [];
+    private readonly HashSet<PageSource> _rendering = [];
+    private readonly Dictionary<PageSource, int> _places = [];
+    private object? _arrangement;
     private readonly Dictionary<string, Bitmap> _images = [];
     private readonly Dictionary<Outlined, Geometry> _outlines = [];
     private double[] _tops = [];
@@ -88,6 +90,12 @@ public sealed partial class DocumentView : Decorator
     private void OnSessionChanged()
     {
         if (Selected is null) _selected = null;
+        if (!ReferenceEquals(_arrangement, Session!.Arrangement))
+        {
+            _hovered = null;
+            _focused = null;
+            Layout();
+        }
         RefreshForm();
         InvalidateVisual();
         StateChanged?.Invoke();
@@ -95,7 +103,10 @@ public sealed partial class DocumentView : Decorator
 
     private void Layout()
     {
-        var pages = Session?.Pdf.Pages ?? [];
+        var pages = Session?.Pages ?? [];
+        _arrangement = Session?.Arrangement;
+        _places.Clear();
+        for (var i = 0; i < pages.Count; i++) _places[Session!.Arrangement[i]] = i;
         _tops = new double[pages.Count];
         _widest = 0;
         var y = Margins;
@@ -123,7 +134,7 @@ public sealed partial class DocumentView : Decorator
     }
 
     public double ZoomToFitWidth(double available) =>
-        Session is null ? 1 : (available - 2 * Margins) / (Session.Pdf.Pages.Max(p => p.Width) * PointsToPixels);
+        Session is null ? 1 : (available - 2 * Margins) / (Session.Pages.Max(p => p.Width) * PointsToPixels);
 
     public double PageTop(int page) => _tops[page];
 
@@ -136,7 +147,7 @@ public sealed partial class DocumentView : Decorator
 
     public Rect PageRect(int page)
     {
-        var size = Session!.Pdf.Pages[page];
+        var size = Session!.Pages[page];
         var width = size.Width * Scale;
         return new Rect(Math.Round((Width - width) / 2), Math.Round(_tops[page]), width, size.Height * Scale);
     }
@@ -163,7 +174,7 @@ public sealed partial class DocumentView : Decorator
         var visible = VisibleArea();
         int first = PageAt(visible.Top), last = PageAt(visible.Bottom);
 
-        foreach (var page in _rendered.Keys.Where(p => p < first - 2 || p > last + 2).ToList())
+        foreach (var page in _rendered.Keys.Where(p => !_places.TryGetValue(p, out var at) || at < first - 2 || at > last + 2).ToList())
         {
             _rendered.Remove(page, out var old);
             // The compositor may still be showing it, so let the current frame finish first.
@@ -175,10 +186,10 @@ public sealed partial class DocumentView : Decorator
             var rect = PageRect(page);
             context.FillRectangle(PageShadow, rect.Translate(new Vector(0, 2)).Inflate(2), 3);
             context.FillRectangle(Brushes.White, rect);
-            if (_rendered.TryGetValue(page, out var rendered))
+            if (_rendered.TryGetValue(Session.Arrangement[page], out var rendered))
             {
                 context.DrawImage(rendered.Bitmap, rect);
-                DrawFields(context, rendered.Fields);
+                DrawFields(context, rendered.Fields, page);
             }
             RequestRender(page);
         }
@@ -200,6 +211,17 @@ public sealed partial class DocumentView : Decorator
             var rect = ToView(preview);
             using (context.PushOpacity(0.65)) DrawStamp(context, preview.Content, rect);
             context.DrawRectangle(HoverPen, rect);
+        }
+    }
+
+    /// <summary>Draws what was placed on a page, where <paramref name="page"/> is the page's place in the drawing.</summary>
+    public void DrawPlacements(DrawingContext context, int number, Rect page)
+    {
+        var scale = page.Width / Session!.Pages[number].Width;
+        foreach (var placement in Session.Placements.Where(p => p.Page == number))
+        {
+            var rect = new Rect(page.X + placement.X * scale, page.Y + placement.Y * scale, placement.Width * scale, placement.Height * scale);
+            using (context.PushTransform(Turn(rect.Center, placement.Angle))) DrawStamp(context, placement.Content, rect);
         }
     }
 
@@ -257,14 +279,15 @@ public sealed partial class DocumentView : Decorator
     private async void RequestRender(int page)
     {
         var session = Session!;
-        var size = session.Pdf.Pages[page];
+        var source = session.Arrangement[page];
+        var size = source.Size;
         var scale = Scale * (TopLevel.GetTopLevel(this)?.RenderScaling ?? 1);
         scale = Math.Min(scale, Math.Sqrt(MaxPagePixels / (size.Width * size.Height)));
         int width = Math.Max(1, (int)Math.Round(size.Width * scale)), height = Math.Max(1, (int)Math.Round(size.Height * scale));
-        if (_rendered.TryGetValue(page, out var current) && current.PixelWidth == width && current.Version == _formVersion) return;
-        if (!_rendering.Add(page)) return; // When it finishes, the redraw asks again if the zoom has changed since.
+        if (_rendered.TryGetValue(source, out var current) && current.PixelWidth == width && current.Version == VersionOf(source)) return;
+        if (!_rendering.Add(source)) return; // When it finishes, the redraw asks again if the zoom has changed since.
 
-        var (pdf, version) = (_filled ?? session.Pdf, _formVersion);
+        var (pdf, version) = (Shown(source), VersionOf(source));
         WriteableBitmap? bitmap = null;
         IReadOnlyList<Field> fields = [];
         try
@@ -273,8 +296,8 @@ public sealed partial class DocumentView : Decorator
             {
                 var target = new WriteableBitmap(new PixelSize(width, height), new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Opaque);
                 using var buffer = target.Lock();
-                pdf.Render(page, buffer.Address, width, height, buffer.RowBytes);
-                fields = pdf.FieldsOn(page);
+                pdf.Render(source.Number, buffer.Address, width, height, buffer.RowBytes, source.Turns);
+                fields = FieldsOn(session, pdf, source);
                 return target;
             });
         }
@@ -286,14 +309,14 @@ public sealed partial class DocumentView : Decorator
             bitmap?.Dispose();
             return;
         }
-        _rendering.Remove(page);
+        _rendering.Remove(source);
         if (bitmap is null)
         {
-            if (version != _formVersion) InvalidateVisual(); // Asks again.
+            if (version != VersionOf(source)) InvalidateVisual(); // Asks again.
             return;
         }
-        if (_rendered.Remove(page, out var old)) Dispatcher.UIThread.Post(old.Bitmap.Dispose, DispatcherPriority.Background);
-        _rendered[page] = new RenderedPage(bitmap, width, version, fields);
+        if (_rendered.Remove(source, out var old)) Dispatcher.UIThread.Post(old.Bitmap.Dispose, DispatcherPriority.Background);
+        _rendered[source] = new RenderedPage(bitmap, width, version, fields);
         InvalidateVisual();
     }
 
@@ -328,7 +351,7 @@ public sealed partial class DocumentView : Decorator
         var page = PageAt(point.Y);
         if (!PageRect(page).Contains(point)) return null;
         var at = ToPage(point, page);
-        return item.Content is null ? null : Placement.Centred(item.Content, page, Session.Pdf.Pages[page], at.X, at.Y, item.Width);
+        return item.Content is null ? null : Placement.Centred(item.Content, page, Session.Pages[page], at.X, at.Y, item.Width);
     }
 
     private Placement? HitPlacement(Point point) => Session?.Placements.LastOrDefault(p => ToView(p).Inflate(3).Contains(Unturned(p, point)));
@@ -444,7 +467,7 @@ public sealed partial class DocumentView : Decorator
         var start = ToView(drag.Start);
         var corner = Corners(start)[(drag.Left ? 0 : 1) + (drag.Top ? 0 : 2)].Transform(Turn(start.Center, drag.Start.Angle));
         var at = ToPage(corner + (point - drag.From), drag.Start.Page);
-        return drag.Start.DragCorner(drag.Left, drag.Top, at.X, at.Y, Session!.Pdf.Pages[drag.Start.Page]);
+        return drag.Start.DragCorner(drag.Left, drag.Top, at.X, at.Y, Session!.Pages[drag.Start.Page]);
     }
 
     private Placement Turned(Drag drag, Point point, bool inSteps)
@@ -455,7 +478,7 @@ public sealed partial class DocumentView : Decorator
         const double step = 15, pull = 2;
         var straight = Math.Round(angle / 90) * 90;
         angle = inSteps ? Math.Round(angle / step) * step : Math.Abs(angle - straight) < pull ? straight : angle;
-        return drag.Start.Turned(angle, Session!.Pdf.Pages[drag.Start.Page]);
+        return drag.Start.Turned(angle, Session!.Pages[drag.Start.Page]);
     }
 
     private Placement Moved(Drag drag, Point point)
@@ -464,7 +487,7 @@ public sealed partial class DocumentView : Decorator
         var target = ToView(drag.Start).Translate(point - drag.From);
         var page = PageAt(target.Center.Y);
         var at = ToPage(target.Position, page);
-        var size = Session!.Pdf.Pages[page];
+        var size = Session!.Pages[page];
         return (drag.Start with { Page = page, X = at.X, Y = at.Y }).KeepInside(size);
     }
 
@@ -522,14 +545,14 @@ public sealed partial class DocumentView : Decorator
     {
         if (Selected is not { } selected || _drag is not null) return;
         const double offset = 14;
-        var copy = (selected with { Id = Guid.NewGuid(), X = selected.X + offset, Y = selected.Y + offset }).KeepInside(Session!.Pdf.Pages[selected.Page]);
+        var copy = (selected with { Id = Guid.NewGuid(), X = selected.X + offset, Y = selected.Y + offset }).KeepInside(Session!.Pages[selected.Page]);
         _selected = copy.Id;
         Session.Add(copy);
     }
 
     public void TurnSelected(double angle)
     {
-        if (Selected is { } selected && _drag is null) Session!.Replace(selected.Turned(angle, Session.Pdf.Pages[selected.Page]));
+        if (Selected is { } selected && _drag is null) Session!.Replace(selected.Turned(angle, Session.Pages[selected.Page]));
     }
 
     public int RepeatSelectedOnEveryPage() => Selected is { } selected && _drag is null ? Session!.RepeatOnEveryPage(selected) : 0;
@@ -565,7 +588,7 @@ public sealed partial class DocumentView : Decorator
                 _ => (0, 0),
             };
             if (dx == 0 && dy == 0) return;
-            Session!.Replace((selected with { X = selected.X + dx, Y = selected.Y + dy }).KeepInside(Session.Pdf.Pages[selected.Page]));
+            Session!.Replace((selected with { X = selected.X + dx, Y = selected.Y + dy }).KeepInside(Session.Pages[selected.Page]));
             e.Handled = true;
         }
     }

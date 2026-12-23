@@ -92,7 +92,7 @@ public sealed partial class DocumentView
     {
         FinishEditing();
         TextSize = Math.Clamp(size, StampText.SmallestSize, 144);
-        if (Selected is { Content: StampText text } selected) Session!.Replace(selected.WithText(text, TextSize, Session.Pdf.Pages[selected.Page]));
+        if (Selected is { Content: StampText text } selected) Session!.Replace(selected.WithText(text, TextSize, Session.Pages[selected.Page]));
         else if (Placing is { Content: StampText date } placing) Placing = placing with { Width = date.HeightAt(TextSize) * date.AspectRatio };
         InvalidateVisual();
         StateChanged?.Invoke();
@@ -181,7 +181,7 @@ public sealed partial class DocumentView
         if (editor.Field is { } field) session.Fill(field.Name, new FieldValue(field.Page, field.Index, field.IsMultiline ? text : text.Replace('\n', ' '), false));
         else
         {
-            var size = session.Pdf.Pages[editor.Page];
+            var size = session.Pages[editor.Page];
             text = text.TrimEnd();
             if (text.Length > 0)
             {
@@ -203,30 +203,41 @@ public sealed partial class DocumentView
 
     private Rect ToView(Field field)
     {
-        var page = PageRect(field.Page);
+        var page = PageRect(field.ShownOn);
         return new Rect(page.X + field.X * Scale, page.Y + field.Y * Scale, field.Width * Scale, field.Height * Scale);
     }
 
-    private void DrawFields(DrawingContext context, IReadOnlyList<Field> fields)
+    private void DrawFields(DrawingContext context, IReadOnlyList<Field> fields, int page)
     {
         foreach (var field in fields)
         {
-            var rect = ToView(field);
+            var rect = ToView(field with { ShownOn = page });
             context.FillRectangle(FieldTint, rect);
             if (_focused == (field.Page, field.Index)) context.DrawRectangle(SelectionPen, rect.Inflate(2));
         }
     }
 
-    private IReadOnlyList<Field> FieldsOn(int page) =>
-        _rendered.TryGetValue(page, out var rendered) && rendered.Version == _formVersion ? rendered.Fields : (_filled ?? Session!.Pdf).FieldsOn(page);
+    /// <summary>The PDF to draw a page from. Only the form of the opened one can be filled in.</summary>
+    public PdfFile Shown(PageSource page) => page.File == Session!.Pdf ? _filled ?? page.File : page.File;
+    public int VersionOf(PageSource page) => page.File == Session!.Pdf ? _formVersion : 0;
+
+    private static IReadOnlyList<Field> FieldsOn(SigningSession session, PdfFile shown, PageSource page) => page.File != session.Pdf ? []
+        : page.Turns == 0 ? shown.FieldsOn(page.Number) : [.. shown.FieldsOn(page.Number).Select(f => f.Turned(page.Turns, page.File.Pages[page.Number]))];
+
+    private List<Field> FieldsOn(int page)
+    {
+        var source = Session!.Arrangement[page];
+        var fields = _rendered.TryGetValue(source, out var rendered) && rendered.Version == VersionOf(source) ? rendered.Fields : FieldsOn(Session, Shown(source), source);
+        return [.. fields.Select(f => f with { ShownOn = page })];
+    }
 
     private Field? HitField(Point point)
     {
         if (Session is null) return null;
         var page = PageAt(point.Y);
-        if (!_rendered.TryGetValue(page, out var rendered)) return null;
+        if (!_rendered.TryGetValue(Session.Arrangement[page], out var rendered)) return null;
         var at = ToPage(point, page);
-        return rendered.Fields.LastOrDefault(f => f.Contains(at.X, at.Y));
+        return rendered.Fields.LastOrDefault(f => f.Contains(at.X, at.Y)) is { } field ? field with { ShownOn = page } : null;
     }
 
     private void UseField(Field field)
@@ -248,7 +259,14 @@ public sealed partial class DocumentView
     private void OpenFieldEditor(Field field)
     {
         var rect = ToView(field);
-        var size = field.FontSize > 0 ? field.FontSize : field.IsMultiline ? 12 : Math.Clamp(field.Height * 0.7, 4, 24);
+        var height = field.Height;
+        if (Session!.Arrangement[field.ShownOn].Turns % 2 == 1)
+        {
+            // On a page that lies on its side the box is still upright, so that one can read what one types.
+            height = field.Width;
+            rect = new Rect(Math.Max(0, Math.Min(rect.X, Bounds.Width - rect.Height)), rect.Center.Y - rect.Width / 2, rect.Height, rect.Width);
+        }
+        var size = field.FontSize > 0 ? field.FontSize : field.IsMultiline ? 12 : Math.Clamp(height * 0.7, 4, 24);
         var box = NewTextBox(field.Text, size);
         box.AcceptsReturn = field.IsMultiline;
         box.TextWrapping = field.IsMultiline ? TextWrapping.Wrap : TextWrapping.NoWrap;
@@ -257,7 +275,7 @@ public sealed partial class DocumentView
         box.Height = Math.Max(rect.Height, size * Scale * 1.2 + 2);
         if (field.IsMultiline) box.VerticalContentAlignment = Avalonia.Layout.VerticalAlignment.Top;
         AutomationProperties.SetName(box, field.Name);
-        Open(new Editor(box, field.Page, field, null, default, size, Ink.Black), new Point(rect.X, rect.Center.Y - box.Height / 2));
+        Open(new Editor(box, field.ShownOn, field, null, default, size, Ink.Black), new Point(rect.X, rect.Center.Y - box.Height / 2));
     }
 
     private MenuFlyout OptionsMenu(Field field)
@@ -288,7 +306,7 @@ public sealed partial class DocumentView
     {
         if (_focused is not { } focused || Session is null || Placing is not null || Selected is not null) return false;
         if (key == Key.Tab) MoveToField(modifiers.HasFlag(KeyModifiers.Shift) ? -1 : 1);
-        else if (key is Key.Space or Key.Enter && FieldsOn(focused.Page).FirstOrDefault(f => f.Index == focused.Index) is { } field) UseField(field);
+        else if (key is Key.Space or Key.Enter && FocusedField(focused.Page, focused.Index) is { } field) UseField(field);
         else if (key == Key.Escape)
         {
             _focused = null;
@@ -298,13 +316,23 @@ public sealed partial class DocumentView
         return true;
     }
 
+    /// <summary>Where a page of the opened file is now.</summary>
+    private int? PlaceOf(int number)
+    {
+        foreach (var (page, at) in _places) if (page.File == Session!.Pdf && page.Number == number) return at;
+        return null;
+    }
+
+    private Field? FocusedField(int number, int index) => PlaceOf(number) is { } page ? FieldsOn(page).FirstOrDefault(f => f.Index == index) : null;
+
     /// <summary>Goes to the next or previous field, on another page if needed.</summary>
     private void MoveToField(int step)
     {
         if (_focused is not { } from || Session is null) return;
-        var fields = FieldsOn(from.Page);
-        var at = fields.ToList().FindIndex(f => f.Index == from.Index) + step;
-        for (var page = from.Page; ;)
+        if (PlaceOf(from.Page) is not { } page) return;
+        var fields = FieldsOn(page);
+        var at = fields.FindIndex(f => f.Index == from.Index) + step;
+        while (true)
         {
             if (at >= 0 && at < fields.Count)
             {
@@ -317,7 +345,7 @@ public sealed partial class DocumentView
                 return;
             }
             page += step;
-            if (page < 0 || page >= Session.Pdf.Pages.Count) return;
+            if (page < 0 || page >= Session.Pages.Count) return;
             fields = FieldsOn(page);
             at = step > 0 ? 0 : fields.Count - 1;
         }

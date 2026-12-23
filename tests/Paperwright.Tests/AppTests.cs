@@ -101,7 +101,7 @@ public sealed class AppTests : IDisposable
         Point OnPage(int page, double x, double y)
         {
             var rect = view.PageRect(page);
-            var scale = rect.Width / view.Session!.Pdf.Pages[page].Width;
+            var scale = rect.Width / view.Session!.Pages[page].Width;
             return view.TranslatePoint(new Point(rect.X + x * scale, rect.Y + y * scale), window)!.Value;
         }
         window.MouseMove(OnPage(0, 300, 200));
@@ -299,7 +299,7 @@ public sealed class AppTests : IDisposable
     {
         var view = Get<DocumentView>(window, "Document");
         var rect = view.PageRect(page);
-        var scale = rect.Width / view.Session!.Pdf.Pages[page].Width;
+        var scale = rect.Width / view.Session!.Pages[page].Width;
         return view.TranslatePoint(new Point(rect.X + x * scale, rect.Y + y * scale), window)!.Value;
     }
 
@@ -425,6 +425,112 @@ public sealed class AppTests : IDisposable
         using var saved = new PdfFile(File.ReadAllBytes(output));
         Assert.Equal(["Ada Lovelace", "ABCDEFGH", "one\ntwo"], saved.FieldsOn(0).Take(3).Select(f => f.Text));
         Assert.Equal("Austria", saved.FieldsOn(0)[6].Text);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task Choose_what_to_print_on_linux()
+    {
+        var owner = NewWindow(Path.Combine(_folder, "library"));
+        owner.Show();
+        var window = new PrintWindow([new CupsPrinter("office", "Office printer", true), new CupsPrinter("home", "Home", false)], 12);
+        var result = window.ShowDialog<PrintChoice?>(owner);
+        await Shot(window, "36-print");
+        window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        var choice = await result;
+        Assert.Equal(("office", 0, 11, 1, Sides.One), (choice!.Printer.Name, choice.FirstPage, choice.LastPage, choice.Copies, choice.Sides));
+        owner.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task Move_turn_remove_and_add_pages()
+    {
+        var window = NewWindow(Path.Combine(_folder, "library"));
+        window.Show();
+        await window.OpenDocumentAsync(Samples.Path("contract.pdf"));
+        var view = Get<DocumentView>(window, "Document");
+        var strip = Get<PageStrip>(window, "Pages");
+        var session = view.Session!;
+        async Task Drawn() { for (var i = 0; i < 30; i++) { window.CaptureRenderedFrame(); Dispatcher.UIThread.RunJobs(); await Task.Delay(10); } }
+        int[] Order() => [.. session.Arrangement.Select(p => p.Number)];
+        Point OnStrip(double page) => strip.TranslatePoint(new Point(80, 4 + page * 182), window)!.Value;
+
+        session.Add(new Placement(Guid.NewGuid(), 0, 100, 300, 160, 80, Samples.Quarters()));
+        Press(window, Key.F4, PhysicalKey.F4);
+        await Drawn();
+        Assert.Equal([0], strip.Selected);
+        await Shot(window, "30-pages");
+
+        // Drag the first page to the end.
+        window.MouseMove(OnStrip(0.5));
+        window.MouseDown(OnStrip(0.5), MouseButton.Left);
+        window.MouseMove(OnStrip(1.5));
+        window.MouseMove(OnStrip(3));
+        await Shot(window, "31-dragging");
+        window.MouseUp(OnStrip(3), MouseButton.Left);
+        await Drawn();
+        Assert.Equal([1, 2, 0], Order());
+        Assert.Equal([2], strip.Selected);
+        Assert.Equal(2, session.Placements[0].Page);
+
+        Click(window, Get<Button>(window, "TurnRightButton"));
+        Assert.Equal(1, session.Arrangement[2].Turns);
+        await Drawn();
+        await Shot(window, "32-turned");
+
+        // A click shows the page and selects it, and Delete removes it.
+        Click(window, OnStrip(0.5));
+        Assert.Equal([0], strip.Selected);
+        Press(window, Key.Delete, PhysicalKey.Delete);
+        Assert.Equal([2, 0], Order());
+        Press(window, Key.Down, PhysicalKey.ArrowDown, RawInputModifiers.Control);
+        Assert.Equal([0, 2], Order());
+        Press(window, Key.Z, PhysicalKey.Z, RawInputModifiers.Control);
+        Press(window, Key.Z, PhysicalKey.Z, RawInputModifiers.Control);
+        Assert.Equal([1, 2, 0], Order());
+        Press(window, Key.A, PhysicalKey.A, RawInputModifiers.Control);
+        Assert.Equal(3, strip.Selected.Count);
+        Assert.False(Get<Button>(window, "DeletePagesButton").IsEnabled); // Not all of them.
+
+        Assert.Equal(5, await window.AddPagesAsync(Samples.Path("rotated.pdf"), 1));
+        await Drawn();
+        Assert.Equal([1, 2, 3, 4], strip.Selected);
+        await Shot(window, "33-added");
+        Assert.True(await window.SaveToAsync(Path.Combine(_folder, "arranged.pdf")));
+        using (var saved = new PdfFile(File.ReadAllBytes(Path.Combine(_folder, "arranged.pdf")))) Assert.Equal(session.Pages, saved.Pages);
+
+        var pages = Directory.CreateDirectory(Path.Combine(_folder, "pages")).FullName;
+        await window.SplitAsync(pages);
+        Assert.Equal(["contract-1.pdf", "contract-7.pdf"], Directory.GetFiles(pages).Select(Path.GetFileName).Order().Where((_, i) => i is 0 or 6));
+        Assert.Contains("Saved 7 files", Get<TextBlock>(window, "StatusText").Text);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task Form_is_filled_in_on_a_page_that_was_turned_and_moved()
+    {
+        var window = NewWindow(Path.Combine(_folder, "library"));
+        window.Show();
+        await window.OpenDocumentAsync(Samples.Path("fields.pdf"));
+        var view = Get<DocumentView>(window, "Document");
+        async Task Drawn() { for (var i = 0; i < 30; i++) { window.CaptureRenderedFrame(); Dispatcher.UIThread.RunJobs(); await Task.Delay(10); } }
+        await window.AddPagesAsync(Samples.Path("contract.pdf"), 0);
+        view.Session!.TurnPages(new HashSet<int> { 3 }, 1);
+        Get<ScrollViewer>(window, "Scroller").Offset = new Vector(0, view.PageTop(3));
+        await Drawn();
+        var size = view.Session.Pages[3];
+        Click(window, OnPage(window, 3, size.Width - 99, 200));
+        Assert.True(view.IsTyping);
+        window.KeyTextInput("Ada Lovelace");
+        await Shot(window, "34-turned-field");
+        Press(window, Key.Tab, PhysicalKey.Tab);
+        Press(window, Key.Escape, PhysicalKey.Escape);
+        await Drawn();
+        Assert.Equal((0, "Ada Lovelace"), (view.Session.Fields["Name"].Page, view.Session.Fields["Name"].Text));
+        await Shot(window, "35-turned-form");
+        Assert.True(await window.SaveToAsync(Path.Combine(_folder, "filled.pdf")));
+        using var saved = new PdfFile(File.ReadAllBytes(Path.Combine(_folder, "filled.pdf")));
+        Assert.Equal("Ada Lovelace", saved.FieldsOn(3)[0].Text);
         window.Close();
     }
 

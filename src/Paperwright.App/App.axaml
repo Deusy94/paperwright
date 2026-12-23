@@ -24,6 +24,10 @@
     <StreamGeometry x:Key="IconDate">M4,6 L20,6 L20,20 L4,20 Z M4,10.5 L20,10.5 M8,3.5 L8,7 M16,3.5 L16,7</StreamGeometry>
     <StreamGeometry x:Key="IconTick">M5,13 L10,18 L19,6</StreamGeometry>
     <StreamGeometry x:Key="IconCross">M6,6 L18,18 M18,6 L6,18</StreamGeometry>
+    <StreamGeometry x:Key="IconPages">M9,4 L19,4 L19,17 L9,17 Z M5,7 L5,20 L15,20</StreamGeometry>
+    <StreamGeometry x:Key="IconTurnLeft">M4,5 L4,11 L10,11 M4.6,10.6 A8,8 0 1 1 6,17.6</StreamGeometry>
+    <StreamGeometry x:Key="IconTurnRight">M20,5 L20,11 L14,11 M19.4,10.6 A8,8 0 1 0 18,17.6</StreamGeometry>
+    <StreamGeometry x:Key="IconDelete">M5,7 L19,7 M10,7 L10,4 L14,4 L14,7 M7,7 L8,20 L16,20 L17,7 M10.5,11 L10.5,16 M13.5,11 L13.5,16</StreamGeometry>
     <DrawingBrush x:Key="Checker" TileMode="Tile" DestinationRect="0,0,16,16">
       <DrawingBrush.Drawing>
         <DrawingGroup>
@@ -60,6 +64,9 @@
       <Setter Property="CornerRadius" Value="6" />
       <Setter Property="VerticalContentAlignment" Value="Center" />
       <Setter Property="HorizontalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Button.tool.on">
+      <Setter Property="Background" Value="{StaticResource Tint}" />
     </Style>
     <Style Selector="Button.pad">
       <Setter Property="Height" Value="50" />

@@ -23,7 +23,7 @@ public partial class App : Application
                 window.ShowUnexpectedError(e.Exception);
             };
             desktop.MainWindow = window;
-            // "Open with" in Explorer passes the file as an argument.
+            // "Open with" passes the file as an argument.
             if (desktop.Args is [var path, ..]) window.Opened += async (_, _) => await window.OpenDocumentAsync(path);
             else window.Opened += async (_, _) => await window.OfferRecoveryAsync();
         }
