@@ -1,0 +1,26 @@
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="Paperwright.App.ImportDialog" Title="Add image" Width="520" SizeToContent="Height" CanResize="False"
+        ShowInTaskbar="False" WindowStartupLocation="CenterOwner">
+  <StackPanel Margin="22" Spacing="14">
+    <Border Height="230" Background="{StaticResource Checker}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="6" Padding="16" ClipToBounds="True">
+      <Panel>
+        <Image x:Name="Preview" Stretch="Uniform" StretchDirection="DownOnly" />
+        <TextBlock x:Name="Problem" TextWrapping="Wrap" VerticalAlignment="Center" TextAlignment="Center" IsVisible="False" />
+      </Panel>
+    </Border>
+    <CheckBox x:Name="ClearPaper" Content="Remove the paper background" />
+    <Grid x:Name="StrengthRow" ColumnDefinitions="Auto,*,Auto" Margin="28,-6,0,0">
+      <TextBlock Text="Keep faint lines" VerticalAlignment="Center" Foreground="{StaticResource Muted}" />
+      <Slider x:Name="Strength" Grid.Column="1" Minimum="0" Maximum="1" Value="0.4" Margin="12,0" AutomationProperties.Name="Background removal strength" />
+      <TextBlock Grid.Column="2" Text="Remove more" VerticalAlignment="Center" Foreground="{StaticResource Muted}" />
+    </Grid>
+    <StackPanel Spacing="6">
+      <TextBlock Text="Name" />
+      <TextBox x:Name="NameBox" MaxLength="60" AutomationProperties.Name="Name" />
+    </StackPanel>
+    <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" Margin="0,4,0,0">
+      <Button x:Name="CancelButton" Classes="plain" IsCancel="True">Cancel</Button>
+      <Button x:Name="AddButton" Classes="primary" IsDefault="True">Add to library</Button>
+    </StackPanel>
+  </StackPanel>
+</Window>

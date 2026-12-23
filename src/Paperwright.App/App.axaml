@@ -1,0 +1,90 @@
+<Application xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="Paperwright.App.App" RequestedThemeVariant="Light">
+  <Application.Resources>
+    <Color x:Key="SystemAccentColor">#1F4B5F</Color>
+    <SolidColorBrush x:Key="Ink" Color="#1F4B5F" />
+    <SolidColorBrush x:Key="InkHover" Color="#2B637D" />
+    <SolidColorBrush x:Key="Text" Color="#22292D" />
+    <SolidColorBrush x:Key="Muted" Color="#5C686F" />
+    <SolidColorBrush x:Key="Line" Color="#D9DEE1" />
+    <SolidColorBrush x:Key="Panel" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="Desk" Color="#E9EDEF" />
+    <SolidColorBrush x:Key="Tint" Color="#EDF3F6" />
+    <StreamGeometry x:Key="IconOpen">M3,6 L3,19 L21,19 L21,8 L12,8 L10,5 L3,5 Z M3,11 L21,11</StreamGeometry>
+    <StreamGeometry x:Key="IconSave">M12,3 L12,15 M7,10 L12,15 L17,10 M4,16 L4,20 L20,20 L20,16</StreamGeometry>
+    <StreamGeometry x:Key="IconUndo">M8,5 L4,9 L8,13 M4,9 L14,9 A5,5 0 0 1 14,19 L9,19</StreamGeometry>
+    <StreamGeometry x:Key="IconRedo">M16,5 L20,9 L16,13 M20,9 L10,9 A5,5 0 0 0 10,19 L15,19</StreamGeometry>
+    <StreamGeometry x:Key="IconSign">M4,15 C7,5 11,5 9,12 C8,18 12,15 14,11 C15,9 17,11 16,13 C16,15 18,14 20,12 M4,20 L20,20</StreamGeometry>
+    <StreamGeometry x:Key="IconMinus">M5,12 L19,12</StreamGeometry>
+    <StreamGeometry x:Key="IconPlus">M5,12 L19,12 M12,5 L12,19</StreamGeometry>
+    <StreamGeometry x:Key="IconMore">M5,12 L5.1,12 M12,12 L12.1,12 M19,12 L19.1,12</StreamGeometry>
+    <DrawingBrush x:Key="Checker" TileMode="Tile" DestinationRect="0,0,16,16">
+      <DrawingBrush.Drawing>
+        <DrawingGroup>
+          <GeometryDrawing Brush="#FFFFFF" Geometry="M0,0 H16 V16 H0 Z" />
+          <GeometryDrawing Brush="#EEF1F3" Geometry="M0,0 H8 V8 H0 Z M8,8 H16 V16 H8 Z" />
+        </DrawingGroup>
+      </DrawingBrush.Drawing>
+    </DrawingBrush>
+  </Application.Resources>
+  <Application.Styles>
+    <FluentTheme />
+    <Style Selector="Window">
+      <Setter Property="FontFamily" Value="Segoe UI, Inter, fonts:Inter#Inter" />
+      <Setter Property="FontSize" Value="14" />
+      <Setter Property="Foreground" Value="{StaticResource Text}" />
+      <Setter Property="Background" Value="{StaticResource Panel}" />
+    </Style>
+    <Style Selector="Path.icon">
+      <Setter Property="Width" Value="24" />
+      <Setter Property="Height" Value="24" />
+      <Setter Property="Margin" Value="-2" />
+      <Setter Property="Stretch" Value="None" />
+      <Setter Property="RenderTransform" Value="scale(0.85)" />
+      <Setter Property="Stroke" Value="{Binding $self.(TextElement.Foreground)}" />
+      <Setter Property="StrokeThickness" Value="1.7" />
+      <Setter Property="StrokeLineCap" Value="Round" />
+      <Setter Property="StrokeJoin" Value="Round" />
+    </Style>
+    <Style Selector="Button.tool">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Height" Value="36" />
+      <Setter Property="MinWidth" Value="36" />
+      <Setter Property="Padding" Value="9,0" />
+      <Setter Property="CornerRadius" Value="6" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Button.tool:disabled /template/ ContentPresenter">
+      <Setter Property="Background" Value="Transparent" />
+    </Style>
+    <Style Selector="Button.primary">
+      <Setter Property="Background" Value="{StaticResource Ink}" />
+      <Setter Property="Foreground" Value="White" />
+      <Setter Property="Padding" Value="14,0" />
+      <Setter Property="Height" Value="36" />
+      <Setter Property="CornerRadius" Value="6" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Button.primary:pointerover /template/ ContentPresenter, Button.primary:pressed /template/ ContentPresenter">
+      <Setter Property="Background" Value="{StaticResource InkHover}" />
+      <Setter Property="Foreground" Value="White" />
+    </Style>
+    <Style Selector="Button.plain">
+      <Setter Property="Background" Value="{StaticResource Panel}" />
+      <Setter Property="BorderBrush" Value="#B9C3C8" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="Height" Value="36" />
+      <Setter Property="Padding" Value="14,0" />
+      <Setter Property="CornerRadius" Value="6" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Button.plain:pointerover /template/ ContentPresenter, Button.tool:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{StaticResource Tint}" />
+    </Style>
+    <Style Selector="Button.primary:disabled /template/ ContentPresenter">
+      <Setter Property="Background" Value="#DDE4E8" />
+      <Setter Property="Foreground" Value="#6B777D" />
+    </Style>
+  </Application.Styles>
+</Application>

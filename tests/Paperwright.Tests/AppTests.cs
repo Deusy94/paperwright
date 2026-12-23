@@ -1,0 +1,229 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Headless.XUnit;
+using Avalonia.Input;
+using Avalonia.Threading;
+using Paperwright.App;
+using Paperwright.Core;
+using Paperwright.Tests;
+using SkiaSharp;
+
+[assembly: AvaloniaTestApplication(typeof(TestAppBuilder))]
+
+namespace Paperwright.Tests;
+
+public static class TestAppBuilder
+{
+    public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<App.App>().UseSkia().WithInterFont()
+        .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false });
+}
+
+/// <summary>Drives the real windows with a simulated mouse and keyboard.</summary>
+public sealed class AppTests : IDisposable
+{
+    private readonly string _folder = Directory.CreateTempSubdirectory("paperwright").FullName;
+    public void Dispose() => Directory.Delete(_folder, true);
+
+    private static async Task Until(Func<bool> condition)
+    {
+        for (var i = 0; i < 500; i++)
+        {
+            Dispatcher.UIThread.RunJobs();
+            if (condition()) return;
+            await Task.Delay(10);
+        }
+        Assert.Fail("Timed out.");
+    }
+
+    /// <summary>Set PAPERWRIGHT_SHOTS to a folder to keep pictures of each step.</summary>
+    private static async Task Shot(Window window, string name)
+    {
+        if (Environment.GetEnvironmentVariable("PAPERWRIGHT_SHOTS") is not { } folder) return;
+        for (var i = 0; i < 25; i++) { window.CaptureRenderedFrame(); Dispatcher.UIThread.RunJobs(); await Task.Delay(10); }
+        window.CaptureRenderedFrame()!.Save(Path.Combine(folder, name + ".png"), new Avalonia.Media.Imaging.PngBitmapEncoderOptions());
+    }
+
+    private static T Get<T>(Window window, string name) where T : Control => window.FindControl<T>(name)!;
+
+    private static void Click(Window window, Point at)
+    {
+        window.MouseMove(at);
+        window.MouseDown(at, MouseButton.Left);
+        window.MouseUp(at, MouseButton.Left);
+        Dispatcher.UIThread.RunJobs();
+    }
+
+    private static void Click(Window window, Control control) =>
+        Click(window, control.TranslatePoint(new Point(control.Bounds.Width / 2, control.Bounds.Height / 2), window)!.Value);
+
+    private static void DragMouse(Window window, Point from, Point to)
+    {
+        window.MouseMove(from);
+        window.MouseDown(from, MouseButton.Left);
+        window.MouseMove(from + (to - from) / 2);
+        window.MouseMove(to);
+        window.MouseUp(to, MouseButton.Left);
+        Dispatcher.UIThread.RunJobs();
+    }
+
+    [AvaloniaFact]
+    public async Task Add_a_signature_once_and_sign_two_documents()
+    {
+        var photo = Path.Combine(_folder, "My signature.jpg");
+        File.WriteAllBytes(photo, Samples.PhotoOfSignature());
+        var library = Path.Combine(_folder, "library");
+        var window = new MainWindow(new ImageLibrary(library));
+        window.Show();
+        await Shot(window, "1-welcome");
+        var view = Get<DocumentView>(window, "Document");
+
+        await window.OpenDocumentAsync(Samples.Path("contract.pdf"));
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal(3, view.Session!.Pdf.Pages.Count);
+
+        // Add it through the import window.
+        var importing = window.ImportImageAsync(photo);
+        await Until(() => window.OwnedWindows.Count == 1);
+        var dialog = (ImportDialog)window.OwnedWindows[0];
+        await Until(() => Get<Button>(dialog, "AddButton").IsEnabled);
+        Assert.True(Get<CheckBox>(dialog, "ClearPaper").IsChecked);
+        Assert.Equal("My signature", dialog.ImageName);
+        await Shot(dialog, "2-import");
+        Click(dialog, Get<Button>(dialog, "AddButton"));
+        await importing;
+        Assert.NotNull(view.Placing);
+
+        // Click the page to place it.
+        Point OnPage(int page, double x, double y)
+        {
+            var rect = view.PageRect(page);
+            var scale = rect.Width / view.Session!.Pdf.Pages[page].Width;
+            return view.TranslatePoint(new Point(rect.X + x * scale, rect.Y + y * scale), window)!.Value;
+        }
+        window.MouseMove(OnPage(0, 300, 200));
+        await Shot(window, "3-placing");
+        Click(window, OnPage(0, 300, 200));
+        var placed = Assert.Single(view.Session.Placements);
+        Assert.Null(view.Placing);
+        Assert.Equal(300, placed.X + placed.Width / 2, 0);
+        Assert.Equal(200, placed.Y + placed.Height / 2, 0);
+        Assert.Equal(ImageLibrary.DefaultWidth, placed.Width, 3);
+
+        // Move it, make it larger, nudge it.
+        DragMouse(window, OnPage(0, 300, 200), OnPage(0, 350, 260));
+        var moved = view.Session.Placements[0];
+        Assert.Equal(placed.X + 50, moved.X, 0);
+        Assert.Equal(placed.Y + 60, moved.Y, 0);
+        DragMouse(window, OnPage(0, moved.X + moved.Width, moved.Y + moved.Height), OnPage(0, moved.X + 180, moved.Y + 40));
+        var resized = view.Session.Placements[0];
+        Assert.Equal(180, resized.Width, 0);
+        Assert.Equal(moved.X, resized.X, 3);
+        Assert.Equal(moved.Width / moved.Height, resized.Width / resized.Height, 3);
+        window.KeyPress(Key.Right, RawInputModifiers.None, PhysicalKey.ArrowRight, null);
+        Assert.Equal(resized.X + 1, view.Session.Placements[0].X, 3);
+        await Shot(window, "4-placed");
+
+        // Delete and undo.
+        window.KeyPress(Key.Delete, RawInputModifiers.None, PhysicalKey.Delete, null);
+        Assert.Empty(view.Session.Placements);
+        window.KeyPress(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, null);
+        var final = Assert.Single(view.Session.Placements);
+
+        var output = Path.Combine(_folder, "signed.pdf");
+        Assert.True(await window.SaveToAsync(output));
+        Assert.False(view.Session.IsDirty);
+        AssertInk(output, final);
+        window.Close();
+
+        // Start again: the signature is in the library, at the size used last, and needs one click.
+        window = new MainWindow(new ImageLibrary(library));
+        window.Show();
+        view = Get<DocumentView>(window, "Document");
+        await window.OpenDocumentAsync(Samples.Path("rotated.pdf"));
+        Dispatcher.UIThread.RunJobs();
+        Click(window, Get<Button>(window, "SignButton"));
+        Assert.Equal("My signature", view.Placing?.Image.Name);
+        Click(window, OnPage(0, 200, 100));
+        Assert.Equal(180, view.Session!.Placements[0].Width, 0);
+        output = Path.Combine(_folder, "second.pdf");
+        Assert.True(await window.SaveToAsync(output));
+        AssertInk(output, view.Session.Placements[0]);
+        window.Close();
+    }
+
+    private static void AssertInk(string path, Placement p)
+    {
+        using var pdf = new PdfFile(File.ReadAllBytes(path));
+        using var page = Samples.Render(pdf, p.Page, 2);
+        var ink = 0;
+        for (var y = (int)(p.Y * 2); y < (p.Y + p.Height) * 2; y++)
+        for (var x = (int)(p.X * 2); x < (p.X + p.Width) * 2; x++)
+            if (page.GetPixel(x, y) is var c && c.Blue > c.Red + 50) ink++;
+        Assert.True(ink > 300, $"{ink} ink pixels");
+    }
+
+    [AvaloniaFact]
+    public async Task Closing_with_unsaved_changes_asks_first()
+    {
+        var window = new MainWindow(new ImageLibrary(_folder));
+        window.Show();
+        await window.OpenDocumentAsync(Samples.Path("contract.pdf"));
+        Get<DocumentView>(window, "Document").Session!.Add(new Placement(Guid.NewGuid(), 0, 10, 10, 80, 40, Samples.Quarters()));
+        var closed = false;
+        window.Closed += (_, _) => closed = true;
+        window.Close();
+        await Until(() => window.OwnedWindows.Count == 1);
+        await Shot(window.OwnedWindows[0], "5-unsaved");
+        window.OwnedWindows[0].Close();
+        Dispatcher.UIThread.RunJobs();
+        Assert.False(closed);
+
+        window.Close();
+        await Until(() => window.OwnedWindows.Count == 1);
+        ((MessageDialog)window.OwnedWindows[0]).Close(1);
+        await Until(() => closed);
+    }
+
+    [AvaloniaFact]
+    public async Task Zooming_keeps_the_point_under_the_mouse()
+    {
+        var window = new MainWindow(new ImageLibrary(_folder));
+        window.Show();
+        await window.OpenDocumentAsync(Samples.Path("contract.pdf"));
+        Dispatcher.UIThread.RunJobs();
+        var view = Get<DocumentView>(window, "Document");
+        var scroller = Get<ScrollViewer>(window, "Scroller");
+        scroller.Offset = new Vector(0, view.PageTop(1) + 100);
+        Dispatcher.UIThread.RunJobs();
+        var mouse = scroller.TranslatePoint(new Point(400, 300), window)!.Value;
+        (double, double) Under()
+        {
+            var at = window.TranslatePoint(mouse, view)!.Value;
+            var rect = view.PageRect(1);
+            return ((at.X - rect.X) / rect.Width, (at.Y - rect.Y) / rect.Height);
+        }
+        var before = Under();
+        for (var i = 0; i < 4; i++) window.MouseWheel(mouse, new Vector(0, 1), RawInputModifiers.Control);
+        Dispatcher.UIThread.RunJobs();
+        Assert.True(view.Zoom > 1.5);
+        var after = Under();
+        Assert.Equal(before.Item1, after.Item1, 2);
+        Assert.Equal(before.Item2, after.Item2, 2);
+        await Shot(window, "6-zoomed");
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task Restricted_document_can_be_read_but_not_signed()
+    {
+        var window = new MainWindow(new ImageLibrary(_folder));
+        window.Show();
+        await window.OpenDocumentAsync(Samples.Path("restricted.pdf"));
+        Dispatcher.UIThread.RunJobs();
+        Assert.False(Get<Button>(window, "SignButton").IsEnabled);
+        Assert.True(Get<Border>(window, "Notice").IsVisible);
+        await Shot(window, "7-restricted");
+        window.Close();
+    }
+}

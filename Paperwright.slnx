@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Paperwright.App/Paperwright.App.csproj" />
+    <Project Path="src/Paperwright.Core/Paperwright.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Paperwright.Tests/Paperwright.Tests.csproj" />
+  </Folder>
+</Solution>

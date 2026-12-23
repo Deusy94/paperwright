@@ -1,0 +1,73 @@
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:app="using:Paperwright.App" x:Class="Paperwright.App.MainWindow"
+        Title="Paperwright" Icon="avares://Paperwright/Assets/app.ico"
+        Width="1180" Height="800" MinWidth="760" MinHeight="480" WindowStartupLocation="CenterScreen">
+  <DockPanel>
+    <Border DockPanel.Dock="Top" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Padding="10,8">
+      <Grid ColumnDefinitions="Auto,*,Auto">
+        <StackPanel Orientation="Horizontal" Spacing="4">
+          <Button x:Name="OpenButton" Classes="tool" ToolTip.Tip="Open a PDF (Ctrl+O)">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <Path Classes="icon" Data="{StaticResource IconOpen}" /><TextBlock Text="Open" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+          <Button x:Name="SaveButton" Classes="tool" ToolTip.Tip="Save the signed PDF (Ctrl+S)">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <Path Classes="icon" Data="{StaticResource IconSave}" /><TextBlock Text="Save" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+          <Button x:Name="SaveAsButton" Classes="tool" ToolTip.Tip="Save under another name (Ctrl+Shift+S)">Save as</Button>
+          <Border Width="1" Background="{StaticResource Line}" Margin="6,6" />
+          <Button x:Name="UndoButton" Classes="tool" ToolTip.Tip="Undo (Ctrl+Z)" AutomationProperties.Name="Undo"><Path Classes="icon" Data="{StaticResource IconUndo}" /></Button>
+          <Button x:Name="RedoButton" Classes="tool" ToolTip.Tip="Redo (Ctrl+Y)" AutomationProperties.Name="Redo"><Path Classes="icon" Data="{StaticResource IconRedo}" /></Button>
+        </StackPanel>
+        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2">
+          <TextBlock x:Name="PageLabel" VerticalAlignment="Center" Foreground="{StaticResource Muted}" Margin="0,0,14,0" />
+          <Button x:Name="ZoomOutButton" Classes="tool" ToolTip.Tip="Zoom out (Ctrl+-)" AutomationProperties.Name="Zoom out"><Path Classes="icon" Data="{StaticResource IconMinus}" /></Button>
+          <TextBlock x:Name="ZoomLabel" Width="48" TextAlignment="Center" VerticalAlignment="Center" />
+          <Button x:Name="ZoomInButton" Classes="tool" ToolTip.Tip="Zoom in (Ctrl++)" AutomationProperties.Name="Zoom in"><Path Classes="icon" Data="{StaticResource IconPlus}" /></Button>
+          <Button x:Name="FitButton" Classes="tool" ToolTip.Tip="Fit the page width (Ctrl+0)">Fit width</Button>
+        </StackPanel>
+      </Grid>
+    </Border>
+
+    <Border DockPanel.Dock="Left" Width="244" BorderBrush="{StaticResource Line}" BorderThickness="0,0,1,0">
+      <DockPanel Margin="14,14,14,12">
+        <Button x:Name="SignButton" DockPanel.Dock="Top" Classes="primary" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                ToolTip.Tip="Place the image you used last (Ctrl+G)">
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <Path Classes="icon" Data="{StaticResource IconSign}" /><TextBlock Text="Place signature" VerticalAlignment="Center" />
+          </StackPanel>
+        </Button>
+        <TextBlock DockPanel.Dock="Top" Text="My images" FontWeight="SemiBold" Margin="0,20,0,8" />
+        <Button x:Name="AddImageButton" DockPanel.Dock="Bottom" Classes="plain" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Margin="0,10,0,0">Add image…</Button>
+        <Panel>
+          <TextBlock x:Name="EmptyLibrary" TextWrapping="Wrap" Foreground="{StaticResource Muted}" LineHeight="20"
+                     Text="Add a photo or scan of your signature once. It stays here, ready for every document." />
+          <ScrollViewer><StackPanel x:Name="LibraryPanel" Spacing="10" /></ScrollViewer>
+        </Panel>
+      </DockPanel>
+    </Border>
+
+    <Border x:Name="Notice" DockPanel.Dock="Top" Background="#FFF4DC" Padding="16,9" IsVisible="False">
+      <Grid ColumnDefinitions="*,Auto">
+        <TextBlock x:Name="NoticeText" TextWrapping="Wrap" VerticalAlignment="Center" />
+        <Button x:Name="NoticeClose" Grid.Column="1" Classes="tool" Height="28">Dismiss</Button>
+      </Grid>
+    </Border>
+    <Border DockPanel.Dock="Bottom" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Padding="14,6">
+      <TextBlock x:Name="StatusText" FontSize="12.5" Foreground="{StaticResource Muted}" TextTrimming="CharacterEllipsis" />
+    </Border>
+
+    <Panel Background="{StaticResource Desk}">
+      <ScrollViewer x:Name="Scroller" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" AllowAutoHide="False">
+        <app:DocumentView x:Name="Document" HorizontalAlignment="Center" VerticalAlignment="Top" />
+      </ScrollViewer>
+      <StackPanel x:Name="Welcome" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="14">
+        <TextBlock Text="Open a PDF to sign" FontSize="22" FontWeight="SemiBold" HorizontalAlignment="Center" />
+        <TextBlock Text="Drop a file here, or choose one from your computer." Foreground="{StaticResource Muted}" HorizontalAlignment="Center" />
+        <Button x:Name="WelcomeOpenButton" Classes="primary" HorizontalAlignment="Center" Margin="0,6,0,0">Open PDF…</Button>
+      </StackPanel>
+    </Panel>
+  </DockPanel>
+</Window>
