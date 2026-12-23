@@ -535,6 +535,162 @@ public sealed class AppTests : IDisposable
     }
 
     [AvaloniaFact]
+    public async Task Find_copy_highlight_and_comment()
+    {
+        var preferences = new Preferences(Path.Combine(_folder, "preferences.json")) { Author = "Ada" };
+        var window = new MainWindow(new ImageLibrary(Path.Combine(_folder, "library")), new RecentFiles(Path.Combine(_folder, "recent.json")), null, preferences);
+        window.Show();
+        await window.OpenDocumentAsync(Samples.Path("contract.pdf"));
+        var view = Get<DocumentView>(window, "Document");
+        var session = view.Session!;
+        async Task Drawn() { for (var i = 0; i < 30; i++) { window.CaptureRenderedFrame(); Dispatcher.UIThread.RunJobs(); await Task.Delay(10); } }
+        async Task<string?> Copied()
+        {
+            Press(window, Key.C, PhysicalKey.C, RawInputModifiers.Control);
+            await Until(() => Get<TextBlock>(window, "StatusText").Text == "Copied.");
+            return await window.Clipboard!.TryGetTextAsync();
+        }
+        await Drawn();
+        Box Line(int page, string text)
+        {
+            var there = session.Pdf.TextOn(page);
+            var (start, end) = there.Find(PageText.Fold(text))[0];
+            return there.Lines(start, end)[0];
+        }
+
+        // Find.
+        Press(window, Key.F, PhysicalKey.F, RawInputModifiers.Control);
+        window.KeyTextInput("SAMPLE");
+        var result = Get<TextBlock>(window, "FindResult");
+        await Until(() => result.Text?.StartsWith("1 of ") == true && !result.Text.EndsWith('…'));
+        await Shot(window, "40-find");
+        Press(window, Key.Enter, PhysicalKey.Enter);
+        Assert.StartsWith("2 of ", result.Text);
+        Press(window, Key.F3, PhysicalKey.F3, RawInputModifiers.Shift);
+        Press(window, Key.F3, PhysicalKey.F3, RawInputModifiers.Shift);
+        Assert.Equal(result.Text!.Split(' ')[0], result.Text.Split(' ')[2]);
+        Assert.True(Get<ScrollViewer>(window, "Scroller").Offset.Y > view.PageTop(1));
+        window.KeyTextInput("xyz");
+        await Until(() => result.Text == "Not found");
+        Press(window, Key.Escape, PhysicalKey.Escape);
+        Assert.False(Get<Border>(window, "FindBar").IsVisible);
+        Get<ScrollViewer>(window, "Scroller").Offset = default;
+        await Drawn();
+
+        // Select and copy.
+        var title = Line(0, "Service agreement");
+        DragMouse(window, OnPage(window, 0, title.X + 1, title.CentreY), OnPage(window, 0, title.Right - 1, title.CentreY));
+        await Shot(window, "41-selected");
+        Assert.Equal("Service agreement", await Copied());
+        Click(window, OnPage(window, 0, 500, 60));
+        Assert.False(view.HasMarkedText);
+        var word = OnPage(window, 0, Line(0, "agreement").CentreX, title.CentreY);
+        Click(window, word);
+        Click(window, word);
+        Assert.Equal("agreement", await Copied());
+
+        // Highlight it, and undo that.
+        Press(window, Key.H, PhysicalKey.H, RawInputModifiers.Control);
+        Assert.Equal(("agreement", "Ada"), Assert.Single(session.Placements).Content is StampHighlight h ? (h.Quote, h.Author) : default);
+        Press(window, Key.Delete, PhysicalKey.Delete);
+        Assert.Empty(session.Placements);
+        Press(window, Key.Z, PhysicalKey.Z, RawInputModifiers.Control);
+        Assert.Single(session.Placements);
+        Press(window, Key.Escape, PhysicalKey.Escape);
+
+        // With the tool on, whatever is selected gets the colour.
+        await Drawn();
+        Click(window, Get<Button>(window, "HighlightButton"));
+        Assert.True(view.IsHighlighting);
+        Click(window, Get<StackPanel>(window, "HighlightSwatches").Children[1]);
+        var line = Line(0, "1.2  Sample paragraph used");
+        DragMouse(window, OnPage(window, 0, line.X + 1, line.CentreY), OnPage(window, 0, line.Right - 1, line.CentreY + 30));
+        Assert.Equal((2, 2), (session.Placements.Count, ((StampHighlight)session.Placements[1].Content).Lines.Count - 1));
+        Assert.Equal(StampHighlight.Green, ((StampHighlight)session.Placements[1].Content).Colour);
+        Assert.Equal(StampHighlight.Green, new Preferences(Path.Combine(_folder, "preferences.json")).Highlight);
+        Press(window, Key.Escape, PhysicalKey.Escape);
+        Assert.False(view.IsHighlighting);
+
+        // Comment on the first one with a double click, then at a place of its own.
+        Click(window, word);
+        Assert.Equal(session.Placements[0].Id, view.Selected?.Id);
+        await Drawn();
+        Click(window, Get<Button>(window, "EditCommentButton"));
+        Assert.True(view.IsCommenting);
+        window.KeyTextInput("Which one? 漢");
+        await Shot(window, "42-commenting");
+        Click(window, OnPage(window, 0, 500, 60));
+        Assert.Equal("Which one? 漢", ((Remark)session.Placements[0].Content).Comment);
+        Click(window, Get<Button>(window, "CommentButton"));
+        Click(window, OnPage(window, 0, 480, 100));
+        Assert.True(view.IsCommenting);
+        Assert.Equal(2, session.Placements.Count);
+        window.KeyTextInput("Please sign by Friday");
+        Press(window, Key.Enter, PhysicalKey.Enter, RawInputModifiers.Control);
+        Assert.Equal(3, session.Placements.Count);
+        Click(window, Get<Button>(window, "CommentButton"));
+        Click(window, OnPage(window, 0, 300, 100));
+        Press(window, Key.Escape, PhysicalKey.Escape); // Nothing was written.
+        Assert.Equal(3, session.Placements.Count);
+
+        // The note can be moved, the highlight cannot.
+        DragMouse(window, OnPage(window, 0, 480, 100), OnPage(window, 0, 520, 140));
+        Assert.Equal((520, 140), (Math.Round(session.Placements[2].CentreX), Math.Round(session.Placements[2].CentreY)));
+
+        // The list.
+        Press(window, Key.F6, PhysicalKey.F6);
+        await Drawn();
+        var list = Get<ListBox>(window, "CommentsList");
+        await Until(() => list.ItemCount == 3);
+        await Shot(window, "43-list");
+        var path = Path.Combine(_folder, "reviewed.pdf");
+        Assert.True(await window.SaveToAsync(path));
+
+        // Opened again they are listed, shown and can be removed.
+        await window.OpenDocumentAsync(path);
+        await Until(() => list.ItemCount == 3);
+        await Drawn();
+        Click(window, list.ContainerFromIndex(0)!);
+        await Drawn();
+        Assert.Equal("Which one? 漢", view.SelectedRemark?.Comment);
+        await Shot(window, "44-existing");
+        Click(window, Get<Button>(window, "RemoveButton"));
+        await Until(() => list.ItemCount == 2);
+        await Drawn();
+        await Shot(window, "45-removed");
+        Assert.True(await window.SaveToAsync(path));
+        using (var saved = new PdfFile(File.ReadAllBytes(path))) Assert.Equal(["Highlight", "Note"], saved.RemarksOn(0).Select(r => r.Kind).Order());
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task Text_is_selected_over_pages_and_the_view_follows()
+    {
+        var window = NewWindow(Path.Combine(_folder, "library"));
+        window.Show();
+        await window.OpenDocumentAsync(Samples.Path("contract.pdf"));
+        var view = Get<DocumentView>(window, "Document");
+        var scroller = Get<ScrollViewer>(window, "Scroller");
+        for (var i = 0; i < 30; i++) { window.CaptureRenderedFrame(); Dispatcher.UIThread.RunJobs(); await Task.Delay(10); }
+        window.MouseMove(OnPage(window, 0, 120, 200));
+        window.MouseDown(OnPage(window, 0, 120, 200), MouseButton.Left);
+        var below = scroller.TranslatePoint(new Point(300, scroller.Bounds.Height + 20), window)!.Value;
+        window.MouseMove(below);
+        await Until(() => scroller.Offset.Y > view.PageTop(1));
+        window.MouseUp(below, MouseButton.Left);
+        var stopped = scroller.Offset.Y;
+        Assert.True((await view.MarkedTextAsync()).Length > 1000);
+        view.Highlight();
+        Assert.Equal([0, 1], view.Session!.Placements.Select(p => p.Page));
+        view.Session.Undo();
+        Assert.Empty(view.Session.Placements);
+        await Task.Delay(100, TestContext.Current.CancellationToken);
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal(stopped, scroller.Offset.Y);
+        window.Close();
+    }
+
+    [AvaloniaFact]
     public async Task Unsaved_work_is_offered_after_a_crash()
     {
         var library = new ImageLibrary(Path.Combine(_folder, "library"));

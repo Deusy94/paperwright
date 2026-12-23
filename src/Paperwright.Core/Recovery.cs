@@ -9,18 +9,26 @@ namespace Paperwright.Core;
 public sealed class Recovery(string folder) : IDisposable
 {
     /// <summary>An image by its number in the library, or text, or a mark.</summary>
-    public sealed record Item(int Page, double X, double Y, double Width, double Height, double Angle, string? ImageId, string? Text = null, MarkKind? Mark = null, Ink Colour = default)
+    public sealed record Item(int Page, double X, double Y, double Width, double Height, double Angle, string? ImageId, string? Text = null, MarkKind? Mark = null, Ink Colour = default,
+        RemarkNote? Remark = null)
     {
         /// <param name="image">Finds an image of the library.</param>
         /// <returns>Null when the image is no longer there.</returns>
         public Placement? ToPlacement(Func<string, StampImage?> image)
         {
-            Stamp? content = Text is not null ? new StampText(Text, Colour) : Mark is { } mark ? new StampMark(mark, Colour) : ImageId is null ? null : image(ImageId);
+            Stamp? content = Remark is { } r ? r.Lines is null ? new StampNote(r.Comment, r.Author, r.Made) : new StampHighlight(r.Lines, Colour, r.Quote, r.Comment, r.Author, r.Made)
+                : Text is not null ? new StampText(Text, Colour) : Mark is { } mark ? new StampMark(mark, Colour) : ImageId is null ? null : image(ImageId);
             return content is null ? null : new Placement(Guid.NewGuid(), Page, X, Y, Width, Height, content, Angle);
         }
     }
+    /// <param name="Lines">Null for a note.</param>
+    public sealed record RemarkNote(string Comment, string Author, DateTimeOffset Made, string Quote = "", Box[]? Lines = null)
+    {
+        public static RemarkNote? Of(Stamp content) => content is not Paperwright.Core.Remark remark ? null
+            : new(remark.Comment, remark.Author, remark.Made, (remark as StampHighlight)?.Quote ?? "", (remark as StampHighlight)?.Lines.ToArray());
+    }
     public sealed record Work(string Source, long Length, DateTime Changed, Item[] Items, Dictionary<string, FieldValue>? Fields = null,
-        PageItem[]? Pages = null, FileNote[]? Added = null)
+        PageItem[]? Pages = null, FileNote[]? Added = null, RemovedRemark[]? Removed = null)
     {
         /// <summary>What was placed, and the order of the pages if that was changed. Pages of files that are no longer the same are left out.</summary>
         public (List<Placement> Placements, List<PageSource>? Pages, int Missing) ToState(SigningSession session, Func<string, StampImage?> image)
@@ -62,10 +70,10 @@ public sealed class Recovery(string folder) : IDisposable
         var added = session.AddedFrom.Keys.ToList();
         return new Work(session.SourcePath, source.Exists ? source.Length : 0, source.LastWriteTimeUtc,
             [.. session.Placements.Select(p => new Item(p.Page, p.X, p.Y, p.Width, p.Height, p.Angle,
-                (p.Content as StampImage)?.Id, (p.Content as StampText)?.Text, (p.Content as StampMark)?.Kind, (p.Content as Outlined)?.Colour ?? default))],
+                (p.Content as StampImage)?.Id, (p.Content as StampText)?.Text, (p.Content as StampMark)?.Kind, (p.Content as Outlined)?.Colour ?? (p.Content as StampHighlight)?.Colour ?? default, RemarkNote.Of(p.Content)))],
             session.Fields.ToDictionary(),
             session.IsArranged ? [.. session.Arrangement.Select(p => new PageItem(p.File == session.Pdf ? 0 : added.IndexOf(p.File) + 1, p.Number, p.Turns))] : null,
-            session.IsArranged ? [.. added.Select(f => FileNote.Of(session.AddedFrom[f]))] : null);
+            session.IsArranged ? [.. added.Select(f => FileNote.Of(session.AddedFrom[f]))] : null, [.. session.Removed]);
     }
 
     public void Update(SigningSession? session)

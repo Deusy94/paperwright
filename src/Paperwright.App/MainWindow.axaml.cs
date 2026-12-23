@@ -28,10 +28,11 @@ public partial class MainWindow : Window
     public MainWindow() : this(new ImageLibrary(ImageLibrary.DefaultFolder), new RecentFiles(RecentFiles.DefaultPath)) { } // For the XAML previewer.
 
     /// <param name="recoveryFolder">Where to note unsaved work, or null not to.</param>
-    public MainWindow(ImageLibrary library, RecentFiles recent, string? recoveryFolder = null)
+    public MainWindow(ImageLibrary library, RecentFiles recent, string? recoveryFolder = null, Preferences? preferences = null)
     {
         _recoveryFolder = recoveryFolder;
         _recovery = recoveryFolder is null ? null : new Recovery(recoveryFolder);
+        _preferences = preferences ?? new Preferences(null);
         _library = library;
         _recent = recent;
         InitializeComponent();
@@ -69,14 +70,16 @@ public partial class MainWindow : Window
         RecentButton.Click += (_, _) => RecentMenu().ShowAt(RecentButton);
         EveryPageButton.Click += (_, _) => RepeatOnEveryPage();
         DuplicateButton.Click += (_, _) => { Document.DuplicateSelected(); Document.Focus(); };
-        RemoveButton.Click += (_, _) => { Document.DeleteSelected(); Document.Focus(); };
+        RemoveButton.Click += (_, _) => { RemoveSelected(); Document.Focus(); };
         PageBox.KeyDown += OnPageBoxKey;
         PageBox.LostFocus += (_, _) => UpdatePageNumber();
         PageBox.GotFocus += (_, _) => PageBox.SelectAll();
         Document.ContextRequested += (_, e) =>
         {
-            if (Document.Selected is null || Document.Placing is not null) return;
-            SelectionMenu().ShowAt(Document, true);
+            if (Document.Placing is not null) return;
+            var menu = Document.HasMarkedText ? TextMenu() : Document.Selected is { Content: not Remark } ? SelectionMenu()
+                : Document.Selected is not null || Document.SelectedRemark is not null ? RemarkMenu() : null;
+            menu?.ShowAt(Document, true);
             e.Handled = true;
         };
         Pages.Attach(Document);
@@ -89,6 +92,7 @@ public partial class MainWindow : Window
         Pages.ContextRequested += (_, e) => { if (Document.Session is not null) PagesMenu().ShowAt(Pages, true); e.Handled = true; };
         Pages.PageChosen += ShowPage;
         Pages.SelectionChanged += UpdatePageTools;
+        AttachReview();
         NoticeClose.Click += (_, _) => Notice.IsVisible = false;
 
         Document.StateChanged += UpdateState;
@@ -159,6 +163,7 @@ public partial class MainWindow : Window
                 : "With its pages changed, the PDF you save will no longer be protected by a password or by its author's limits.");
         };
         _recovery?.Update(session); // The work on the previous document was saved or given up.
+        StopFinding();
         Document.Load(session);
         var arrangement = session.Arrangement;
         session.Changed += () =>
@@ -336,7 +341,8 @@ public partial class MainWindow : Window
         if (_recoveryFolder is null || Recovery.Take(_recoveryFolder) is not { } work) return;
         int count = work.Items.Length, filled = work.Fields?.Count ?? 0;
         var had = string.Join(" and ", ((string[])[count == 0 ? "" : count == 1 ? "1 item on its pages" : $"{count} items on its pages",
-            filled == 0 ? "" : filled == 1 ? "1 filled-in field" : $"{filled} filled-in fields", work.Pages is null ? "" : "changes to its pages"]).Where(t => t.Length > 0));
+            filled == 0 ? "" : filled == 1 ? "1 filled-in field" : $"{filled} filled-in fields", work.Pages is null ? "" : "changes to its pages",
+            work.Removed is { Length: > 0 } ? "removed comments" : ""]).Where(t => t.Length > 0));
         if (await MessageDialog.ShowAsync(this, "Restore your unsaved work?",
             $"Paperwright stopped before {Path.GetFileName(work.Source)} was saved. Not saved yet: {had}.", "Restore", "Discard") != 0) return;
         await OpenDocumentAsync(work.Source);
@@ -344,7 +350,7 @@ public partial class MainWindow : Window
         if (work.Items.Any(i => i.ImageId is not null) && !await UnlockAsync()) return;
         var images = _library.Items.ToDictionary(i => i.Image.Id, i => i.Image);
         var (placements, pages, missing) = await Task.Run(() => work.ToState(session, images.GetValueOrDefault));
-        session.Restore(placements, work.Fields, pages);
+        session.Restore(placements, work.Fields, pages, work.Removed);
         if (missing > 0) StatusText.Text = missing == 1 ? "1 image or page is no longer there and could not be put back." : $"{missing} images or pages are no longer there and could not be put back.";
     }
 
@@ -572,7 +578,7 @@ public partial class MainWindow : Window
         var shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
         if (e.KeyModifiers is KeyModifiers.Control or (KeyModifiers.Control | KeyModifiers.Shift))
         {
-            var typing = PageBox.IsFocused || Document.IsTyping; // The text box has its own undo and paste.
+            var typing = FocusManager?.GetFocusedElement() is TextBox; // The text box has its own undo and paste.
             Action? action = e.Key switch
             {
                 Key.O => async () => await ChooseDocumentAsync(),
@@ -581,6 +587,11 @@ public partial class MainWindow : Window
                 Key.T when !shift => Document.StartPlacingText,
                 Key.V when !shift && !typing => async () => await PasteAsync(),
                 Key.D when !shift && !typing => Document.DuplicateSelected,
+                Key.F when !shift => ShowFind,
+                Key.C when !shift && !typing && Document.HasMarkedText => async () => await CopyTextAsync(),
+                Key.A when !shift && Document.IsFocused => Document.MarkAllText,
+                Key.H when !shift && !typing => Document.Highlight,
+                Key.M when !shift && !typing => Document.StartCommenting,
                 Key.G => async () => await PlaceSignatureAsync(),
                 Key.Z when !shift && !typing => () => Document.Session?.Undo(),
                 Key.Y or Key.Z when !typing => () => Document.Session?.Redo(),
@@ -598,6 +609,17 @@ public partial class MainWindow : Window
             TogglePages();
             e.Handled = true;
         }
+        else if (e.Key == Key.F6 && e.KeyModifiers == KeyModifiers.None)
+        {
+            ToggleComments();
+            e.Handled = true;
+        }
+        else if (e.Key == Key.F3 && e.KeyModifiers is KeyModifiers.None or KeyModifiers.Shift)
+        {
+            if (FindBar.IsVisible) GoToMatch(shift ? -1 : 1);
+            else ShowFind();
+            e.Handled = true;
+        }
         else if (e.Key == Key.Escape && Document.Placing is not null)
         {
             Document.StopPlacing(); // Works wherever the focus is.
@@ -613,14 +635,12 @@ public partial class MainWindow : Window
         SaveButton.IsEnabled = open && session!.IsDirty && !_saving;
         SaveAsButton.IsEnabled = open && !_saving;
         PrintButton.IsEnabled = session?.Pdf.MayPrint == true && !_saving && !_printing;
-        SelectionPanel.IsVisible = Document.Selected is not null;
-        SelectionTitle.Text = Document.Selected?.Content switch { StampText => "Selected text", StampMark => "Selected mark", _ => "Selected image" };
         var style = Document.Style;
         StylePanel.IsVisible = style is not null;
         SizePanel.IsVisible = style?.Size is not null;
         SizeLabel.Text = $"{style?.Size:0.#} pt";
         foreach (var swatch in Swatches.Children) swatch.Classes.Set("chosen", swatch.Tag is Ink colour && colour == style?.Colour);
-        EveryPageButton.IsVisible = session?.Pages.Count > 1;
+        UpdateReview();
         UndoButton.IsEnabled = session?.CanUndo == true;
         RedoButton.IsEnabled = session?.CanRedo == true;
         ZoomInButton.IsEnabled = ZoomOutButton.IsEnabled = FitButton.IsEnabled = open;
@@ -629,16 +649,23 @@ public partial class MainWindow : Window
         Title = open ? $"{(session!.IsDirty ? "• " : "")}{Path.GetFileName(session.OutputPath ?? session.SourcePath)} - Paperwright" : "Paperwright";
         StatusText.Text = !open ? "No document open"
             : _saving ? "Saving…"
+            : Document.IsCommenting ? "Type your comment, then click elsewhere to finish. Esc cancels."
             : Document.IsTyping ? "Type, then click elsewhere to finish. Tab goes to the next form field, Esc cancels."
             : Document.Placing is { } placing ? placing.Content switch
             {
                 null => "Click the page where the text should start. Press Esc to cancel.",
+                StampNote => "Click the page where the comment should go. Press Esc to cancel.",
                 StampMark => $"Click every box that needs {placing.Name}. Press Esc when you are done.",
                 StampText => $"Click the page to place {placing.Name}. Press Esc to cancel.",
                 _ => $"Click the page to place “{placing.Name}”. Press Esc to cancel.",
             }
+            : Document.IsHighlighting ? "Drag over text to highlight it. Press Esc when you are done."
+            : Document.HasMarkedText ? "Ctrl+C copies the text, Ctrl+H highlights it."
             : session!.OutputPath is { } saved && !session.IsDirty ? $"Saved to {saved}"
             : Document.Selected is { Content: StampText } ? "Double-click to change the text. Drag to move, a corner to resize, or the round handle to turn. Delete removes."
+            : Document.Selected is { Content: StampNote } ? "Double-click to change the comment. Drag to move it. Delete removes it."
+            : Document.Selected is { Content: StampHighlight } ? "Double-click to write a comment. Delete removes the highlight."
+            : Document.SelectedRemark is { } remark ? remark.CanRemove ? "This was in the PDF already. Delete removes it." : "This was in the PDF already."
             : Document.Selected is not null ? "Drag to move, a corner to resize, or the round handle to turn. Arrow keys move in small steps, Delete removes."
             : session!.SourcePath;
         PagesButton.IsEnabled = open;

@@ -18,7 +18,7 @@ internal static unsafe partial class Pdfium
     public const int BitmapBgrx = 3, BitmapBgra = 4;
     public const int RenderAnnotations = 0x01, RenderForPrinting = 0x800;
     public const int ObjectText = 1, ObjectPath = 2, ObjectImage = 3;
-    public const int AnnotationLink = 2, AnnotationStamp = 13, AnnotationPopup = 16, AnnotationWidget = 20;
+    public const int AnnotationNote = 1, AnnotationLink = 2, AnnotationHighlight = 9, AnnotationStamp = 13, AnnotationPopup = 16, AnnotationWidget = 20;
     public const int AnnotationHidden = 1 << 1, AnnotationNoView = 1 << 5;
     public const int AnnotationPrint = 1 << 2, AnnotationReadOnly = 1 << 6, AnnotationLocked = 1 << 7;
     /// <summary>More than the size of PDFium's FPDF_FORMFILLINFO, which is all zero here apart from its version: no callbacks.</summary>
@@ -35,6 +35,13 @@ internal static unsafe partial class Pdfium
 
     [StructLayout(LayoutKind.Sequential)]
     public struct Rect { public float Left, Top, Right, Bottom; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct Matrix { public float A, B, C, D, E, F; }
+
+    /// <summary>The top left, top right, bottom left and bottom right corners of marked text.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct Quad { public float X1, Y1, X2, Y2, X3, Y3, X4, Y4; }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct FileWrite
@@ -95,6 +102,26 @@ internal static unsafe partial class Pdfium
     [LibraryImport(Lib)] public static partial int FPDFAnnot_SetFlags(nint annotation, int flags);
     [LibraryImport(Lib)] public static partial int FPDFAnnot_AppendObject(nint annotation, nint pageObject);
     [LibraryImport(Lib)] public static partial void FPDFPage_CloseAnnot(nint annotation);
+
+    [LibraryImport(Lib)] public static partial int FPDFPage_RemoveAnnot(nint page, int index);
+    [LibraryImport(Lib)] public static partial int FPDFPage_GetAnnotIndex(nint page, nint annotation);
+    [LibraryImport(Lib, StringMarshalling = StringMarshalling.Utf8)] public static partial nint FPDFAnnot_GetLinkedAnnot(nint annotation, string key);
+    [LibraryImport(Lib)] public static partial int FPDFAnnot_AppendAttachmentPoints(nint annotation, Quad* corners);
+    [LibraryImport(Lib)] public static partial int FPDFAnnot_SetColor(nint annotation, int kind, uint red, uint green, uint blue, uint alpha);
+    [LibraryImport(Lib)] private static partial int FPDFAnnot_SetAP(nint annotation, int mode, ushort* look);
+    [LibraryImport(Lib, StringMarshalling = StringMarshalling.Utf8)] private static partial int FPDFAnnot_SetStringValue(nint annotation, string key, ushort* value);
+
+    public static void SetLook(nint annotation, string look) { fixed (char* text = look) FPDFAnnot_SetAP(annotation, 0, (ushort*)text); }
+    public static void SetValue(nint annotation, string key, string value) { fixed (char* text = value) FPDFAnnot_SetStringValue(annotation, key, (ushort*)text); }
+
+    [LibraryImport(Lib)] public static partial nint FPDFText_LoadPage(nint page);
+    [LibraryImport(Lib)] public static partial void FPDFText_ClosePage(nint text);
+    [LibraryImport(Lib)] public static partial int FPDFText_CountChars(nint text);
+    [LibraryImport(Lib)] public static partial uint FPDFText_GetUnicode(nint text, int index);
+    [LibraryImport(Lib)] public static partial int FPDFText_IsGenerated(nint text, int index);
+    [LibraryImport(Lib)] public static partial int FPDFText_GetMatrix(nint text, int index, Matrix* matrix);
+    [LibraryImport(Lib)] public static partial int FPDFText_GetLooseCharBox(nint text, int index, Rect* box);
+    [LibraryImport(Lib)] public static partial int FPDFText_GetCharBox(nint text, int index, double* left, double* right, double* bottom, double* top);
 
     [LibraryImport(Lib)] public static partial int FPDF_GetFormType(nint document);
     [LibraryImport(Lib)] public static partial nint FPDFDOC_InitFormFillEnvironment(nint document, void* formInfo);

@@ -28,6 +28,10 @@
     <StreamGeometry x:Key="IconTurnLeft">M4,5 L4,11 L10,11 M4.6,10.6 A8,8 0 1 1 6,17.6</StreamGeometry>
     <StreamGeometry x:Key="IconTurnRight">M20,5 L20,11 L14,11 M19.4,10.6 A8,8 0 1 0 18,17.6</StreamGeometry>
     <StreamGeometry x:Key="IconDelete">M5,7 L19,7 M10,7 L10,4 L14,4 L14,7 M7,7 L8,20 L16,20 L17,7 M10.5,11 L10.5,16 M13.5,11 L13.5,16</StreamGeometry>
+    <StreamGeometry x:Key="IconFind">M10.5,4 A6.5,6.5 0 1 1 10.5,17 A6.5,6.5 0 1 1 10.5,4 M15.2,15.2 L20,20</StreamGeometry>
+    <StreamGeometry x:Key="IconUp">M7,14 L12,9 L17,14</StreamGeometry>
+    <StreamGeometry x:Key="IconComment">M4,5 L20,5 L20,16 L11,16 L7,20 L7,16 L4,16 Z M8,9 L16,9 M8,12 L13,12</StreamGeometry>
+    <StreamGeometry x:Key="IconHighlight">M9,11 L16,4 L20,8 L13,15 Z M9,11 L7,15 L9,17 L13,15 M4,20.5 L20,20.5</StreamGeometry>
     <DrawingBrush x:Key="Checker" TileMode="Tile" DestinationRect="0,0,16,16">
       <DrawingBrush.Drawing>
         <DrawingGroup>
@@ -114,6 +118,9 @@
     <Style Selector="Button.swatch.chosen /template/ ContentPresenter">
       <Setter Property="BorderBrush" Value="{StaticResource Ink}" />
       <Setter Property="Background" Value="Transparent" />
+    </Style>
+    <Style Selector="ListBoxItem:selected /template/ ContentPresenter, ListBoxItem:selected:focus /template/ ContentPresenter, ListBoxItem:selected:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="#D5E6ED" />
     </Style>
     <Style Selector="Button.primary:disabled /template/ ContentPresenter">
       <Setter Property="Background" Value="#DDE4E8" />

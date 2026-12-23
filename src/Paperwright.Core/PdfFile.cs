@@ -17,7 +17,7 @@ public sealed record PageSource(PdfFile File, int Number, int Turns = 0)
 }
 
 /// <summary>An open PDF, held in memory so the file on disk is never locked. It is never changed: see <see cref="Compose"/>.</summary>
-public sealed unsafe class PdfFile : IDisposable
+public sealed unsafe partial class PdfFile : IDisposable
 {
     private readonly byte[] _bytes;
     private readonly string? _password;
@@ -30,6 +30,8 @@ public sealed unsafe class PdfFile : IDisposable
     /// <summary>False when the author of a protected PDF does not allow changes to it.</summary>
     public bool MayModify { get; }
     public bool MayFill { get; }
+    /// <summary>Whether comments may be added and removed.</summary>
+    public bool MayAnnotate { get; }
     public bool MayPrint { get; }
     /// <summary>Whether pages may be moved, turned, removed and added.</summary>
     public bool MayArrange { get; }
@@ -73,6 +75,7 @@ public sealed unsafe class PdfFile : IDisposable
             Pages = pages;
             MayModify = Pdfium.Allows(_document, Pdfium.PermissionModify);
             MayFill = Pdfium.Allows(_document, Pdfium.PermissionModify | Pdfium.PermissionAnnotate | Pdfium.PermissionFillForms);
+            MayAnnotate = Pdfium.Allows(_document, Pdfium.PermissionModify | Pdfium.PermissionAnnotate);
             MayPrint = Pdfium.Allows(_document, Pdfium.PermissionPrint);
             MayArrange = Pdfium.Allows(_document, Pdfium.PermissionModify | Pdfium.PermissionArrangePages);
             MayCopy = Pdfium.Allows(_document, Pdfium.PermissionCopy);
@@ -194,12 +197,12 @@ public sealed unsafe class PdfFile : IDisposable
         };
     }
 
-    /// <summary>This PDF with other values in its form, to show on the screen. It is not checked, so save with <see cref="Compose"/>.</summary>
-    public PdfFile WithFields(IReadOnlyDictionary<string, FieldValue> fields)
+    /// <summary>This PDF with other values in its form and without some annotations, to show on the screen. It is not checked, so save with <see cref="Compose"/>.</summary>
+    public PdfFile With(IReadOnlyDictionary<string, FieldValue> fields, IReadOnlyCollection<RemovedRemark> hidden)
     {
-        var additions = new Additions(new Dictionary<int, List<Drawing>>(), new HashSet<int>(), fields);
+        var additions = new Additions(new Dictionary<int, List<Drawing>>(), new HashSet<int>(), fields) { Hidden = hidden };
         return new PdfFile(PdfAppender.Append(_bytes, Pages.Count, additions) ?? Write(additions, Pdfium.SaveFull)
-            ?? throw new PdfException("This field could not be filled in."), _password);
+            ?? throw new PdfException(fields.Count > 0 ? "This field could not be filled in." : "This comment could not be removed."), _password);
     }
 
     /// <summary>Returns a new PDF: this one, with things drawn into its pages and form fields filled in.</summary>
@@ -207,9 +210,12 @@ public sealed unsafe class PdfFile : IDisposable
     {
         fields ??= new Dictionary<string, FieldValue>();
         if (placements.Count == 0 && fields.Count == 0) return _bytes;
-        if (placements.Count > 0 && !MayModify || !MayFill) throw new PdfException("The author of this PDF does not allow changes to it.");
+        var onPage = placements.Where(p => p.Content is not Remark).ToList();
+        if (onPage.Count > 0 && !MayModify || onPage.Count < placements.Count && !MayAnnotate || fields.Count > 0 && !MayFill)
+            throw new PdfException("The author of this PDF does not allow changes to it.");
 
-        var drawings = Prepare(placements, out var covered);
+        var drawings = Prepare(onPage, out var covered);
+        var remarks = Prepare([.. placements.Where(p => p.Content is Remark)], out _);
         // PDFium has no simple way to add letters of our font, so there they become pictures.
         var pictures = new Lazy<SortedDictionary<int, List<Drawing>>>(() => new(drawings.ToDictionary(d => d.Key, d => d.Value.Select(AsPicture).ToList())));
         // Our own code adds only what is new. PDFium takes over for protected and damaged files, where it stores everything again:
@@ -225,7 +231,7 @@ public sealed unsafe class PdfFile : IDisposable
             var asStamps = new HashSet<int>(covered);
             while (true)
             {
-                var additions = new Additions(items, asStamps, fields);
+                var additions = new Additions(items, asStamps, fields) { Remarks = remarks };
                 var result = write(additions);
                 if (result is null || FindProblems(result, additions, pagesToCompare) is not { } problems) return null;
                 if (problems.Count == 0) return result;
@@ -391,6 +397,20 @@ public sealed unsafe class PdfFile : IDisposable
             foreach (var value in additions.Fields.Values)
                 if (check.FieldsOn(value.Page).FirstOrDefault(f => f.Index == value.Index)?.Value != value) return null;
 
+            foreach (var (number, expected) in additions.Remarks)
+            {
+                lock (Pdfium.Gate)
+                {
+                    var page = Pdfium.FPDF_LoadPage(check._document, number);
+                    if (page == 0) return null;
+                    // They come after everything else.
+                    var first = Pdfium.FPDFPage_GetAnnotCount(page) - expected.Count;
+                    var right = first >= 0 && expected.Select((r, i) => IsRemarkAt(page, first + i, r)).All(r => r);
+                    Pdfium.FPDF_ClosePage(page);
+                    if (!right) return null;
+                }
+            }
+
             var problems = new HashSet<int>();
             foreach (var (number, expected) in additions.Drawings)
             {
@@ -400,7 +420,7 @@ public sealed unsafe class PdfFile : IDisposable
                     if (page == 0) return null;
                     var stamps = additions.AsStamps.Contains(number);
                     // What was added comes last.
-                    var next = stamps ? Pdfium.FPDFPage_GetAnnotCount(page) - expected.Count : Pdfium.FPDFPage_CountObjects(page) - expected.Sum(e => e.ObjectCount);
+                    var next = stamps ? Pdfium.FPDFPage_GetAnnotCount(page) - expected.Count - (additions.Remarks.GetValueOrDefault(number)?.Count ?? 0) : Pdfium.FPDFPage_CountObjects(page) - expected.Sum(e => e.ObjectCount);
                     if (next < 0) problems.Add(number);
                     else foreach (var item in expected)
                         for (var i = stamps ? 1 : item.ObjectCount; i > 0; i--, next++)
@@ -409,13 +429,13 @@ public sealed unsafe class PdfFile : IDisposable
                 }
             }
             // Drawing every page of a long document takes too long, so compare some that are spread over it.
-            var pages = additions.Drawings.Keys.Union(additions.Fields.Values.Select(f => f.Page)).Order().ToList();
+            var pages = additions.Drawings.Keys.Union(additions.Remarks.Keys).Union(additions.Fields.Values.Select(f => f.Page)).Order().ToList();
             var step = Math.Max(1, (double)pages.Count / pagesToCompare);
             for (double i = 0; i < pages.Count; i += step)
             {
                 var number = pages[(int)i];
                 var filled = FieldsOn(number).Where(f => additions.Fields.ContainsKey(f.Name));
-                if (LooksDifferent(check, number, additions.Drawings.GetValueOrDefault(number) ?? [], filled)) problems.Add(number);
+                if (LooksDifferent(check, number, [.. (additions.Drawings.GetValueOrDefault(number) ?? []).Concat(additions.Remarks.GetValueOrDefault(number) ?? []).Select(d => d.Bounds)], filled)) problems.Add(number);
             }
             return problems;
         }
@@ -455,7 +475,7 @@ public sealed unsafe class PdfFile : IDisposable
     }
 
     /// <summary>Draws a page of both files and compares everything around what was added or filled in.</summary>
-    private bool LooksDifferent(PdfFile other, int page, List<Drawing> added, IEnumerable<Field> filled)
+    private bool LooksDifferent(PdfFile other, int page, List<Pdfium.Rect> added, IEnumerable<Field> filled)
     {
         const int longestSide = 900, visible = 48, allowed = 3;
         var size = Pages[page];
@@ -467,7 +487,7 @@ public sealed unsafe class PdfFile : IDisposable
         lock (Pdfium.Gate)
         {
             var handle = Pdfium.FPDF_LoadPage(_document, page);
-            foreach (var (left, top, right, bottom) in added.Select(d => OnScreen(handle, d.Bounds)).Concat(filled.Select(OfField)))
+            foreach (var (left, top, right, bottom) in added.Select(d => OnScreen(handle, d)).Concat(filled.Select(OfField)))
                 for (var y = Math.Max(0, top - 2); y < Math.Min(height, bottom + 2); y++)
                 {
                     int start = Math.Clamp(left - 2, 0, width), end = Math.Clamp(right + 2, start, width);
@@ -507,6 +527,7 @@ public sealed unsafe class PdfFile : IDisposable
         using var copy = new PdfFile(_bytes, _password);
         lock (Pdfium.Gate)
         {
+            copy.Remove(additions);
             foreach (var group in additions.Fields.Values.GroupBy(f => f.Page)) copy.Fill(group.Key, [.. group]);
             foreach (var (number, items) in additions.Drawings)
             {
@@ -520,6 +541,12 @@ public sealed unsafe class PdfFile : IDisposable
                         throw new PdfException($"The image could not be added to page {number + 1}.");
                 }
                 finally { Pdfium.FPDF_ClosePage(page); }
+            }
+            foreach (var (number, items) in additions.Remarks)
+            {
+                var page = Pdfium.FPDF_LoadPage(copy._document, number);
+                foreach (var item in items) InsertRemark(page, item);
+                Pdfium.FPDF_ClosePage(page);
             }
             var saved = Pdfium.Save(copy._document, flags);
             return saved is not null && flags == Pdfium.SaveIncremental ? AppendedIndex.Complete(saved) : saved;
