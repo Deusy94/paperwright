@@ -100,11 +100,9 @@ When pages were moved, turned, removed or added, a new file is written instead (
 
 Pages are drawn at up to 300 dots per inch and sent to the printer as pictures (`PrintJob` on Windows, `CupsPrinter` on Linux), at their real size or smaller if the paper requires it.
 
-## Releases
+## Contributing
 
-To release a new version, raise `<Version>` in `Directory.Build.props` in the pull request. When that is merged into `main`, GitHub runs the tests, builds the packages, installs and starts them once, adds the tag (such as `v1.2.3`) and puts the files on the [Releases page](https://github.com/Deusy94/paperwright/releases). A merge that leaves the version as it is releases nothing.
-
-All steps are in [tests.yml](.github/workflows/tests.yml).
+[CONTRIBUTING.md](CONTRIBUTING.md) says how to report a problem, change something and release a new version.
 
 ## Licence
 

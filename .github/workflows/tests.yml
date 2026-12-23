@@ -1,9 +1,12 @@
 name: Tests
 
 on:
+  # Nothing to test when only documentation changes. A new version always changes Directory.Build.props, so it is always tested.
   push:
     branches: [main]
+    paths-ignore: ['**.md', LICENSE]
   pull_request:
+    paths-ignore: ['**.md', LICENSE]
 
 permissions:
   contents: read
