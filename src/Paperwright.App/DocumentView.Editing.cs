@@ -23,7 +23,7 @@ public sealed partial class DocumentView
 
     // The form is drawn from a copy of the PDF with the values filled in.
     private PdfFile? _filled;
-    private object? _filledWith;
+    private (object? Fields, object? Removed) _filledWith;
     private int _formVersion;
     private bool _refreshing;
 
@@ -83,9 +83,9 @@ public sealed partial class DocumentView
 
     /// <summary>The size and colour that the panel shows: of the selected text or mark, or for the next one.</summary>
     public (double? Size, Ink Colour)? Style =>
-        _editor is { Field: null } editor ? (editor.Size, editor.Colour)
+        _editor is { Field: null, Placement: not { Content: Remark } } editor ? (editor.Size, editor.Colour)
         : Selected is { Content: Outlined outlined } selected ? (selected.FontSize, outlined.Colour)
-        : Placing is { Content: not StampImage } placing ? (placing.Content is StampMark ? null : TextSize, Colour)
+        : Placing is { Content: not (StampImage or Remark) } placing ? (placing.Content is StampMark ? null : TextSize, Colour)
         : null;
 
     public void SetTextSize(double size)
@@ -176,6 +176,14 @@ public sealed partial class DocumentView
     public void FinishEditing()
     {
         if (_editor is not { } editor || Session is not { } session) return;
+        if (editor.Placement is { Content: Remark } remarked)
+        {
+            CloseEditor();
+            FinishComment(remarked, editor.Box.Text ?? "");
+            InvalidateVisual();
+            StateChanged?.Invoke();
+            return;
+        }
         var text = StampText.Clean(editor.Box.Text ?? "", out var missing);
         CloseEditor();
         if (editor.Field is { } field) session.Fill(field.Name, new FieldValue(field.Page, field.Index, field.IsMultiline ? text : text.Replace('\n', ' '), false));
@@ -356,7 +364,7 @@ public sealed partial class DocumentView
         var old = _filled;
         if (old is not null) Task.Run(old.Dispose);
         _filled = null;
-        _filledWith = Session?.Fields;
+        _filledWith = (Session?.Fields, Session?.Removed);
         _focused = null;
         _formVersion++;
     }
@@ -368,17 +376,18 @@ public sealed partial class DocumentView
         _refreshing = true;
         try
         {
-            while (Session is { } session && !ReferenceEquals(session.Fields, _filledWith))
+            while (Session is { } session && (!ReferenceEquals(session.Fields, _filledWith.Fields) || !ReferenceEquals(session.Removed, _filledWith.Removed)))
             {
-                var fields = session.Fields;
+                var (fields, removed) = (session.Fields, session.Removed);
+                bool Same() => ReferenceEquals(session.Fields, fields) && ReferenceEquals(session.Removed, removed);
                 PdfFile? filled = null;
-                try { filled = fields.Count == 0 ? null : await Task.Run(() => session.Pdf.WithFields(fields)); }
+                try { filled = fields.Count + removed.Count == 0 ? null : await Task.Run(() => session.Pdf.With(fields, removed)); }
                 catch (PdfException e)
                 {
-                    if (Session != session || !ReferenceEquals(session.Fields, fields)) continue;
+                    if (Session != session || !Same()) continue;
                     session.Undo();
                     FieldFailed?.Invoke(e.Message);
-                    if (ReferenceEquals(session.Fields, fields)) return;
+                    if (Same()) return;
                     continue;
                 }
                 if (Session != session)
@@ -388,7 +397,7 @@ public sealed partial class DocumentView
                 }
                 var old = _filled;
                 _filled = filled;
-                _filledWith = fields;
+                _filledWith = (fields, removed);
                 _formVersion++;
                 if (old is not null) _ = Task.Run(old.Dispose); // May have to wait for a page that is being drawn.
                 InvalidateVisual();

@@ -30,13 +30,11 @@ public sealed record Field(string Name, FieldKind Kind, int Page, int Index, dou
 
     /// <summary>Where it is after turning its page by quarter turns clockwise.</summary>
     /// <param name="size">The page before turning.</param>
-    public Field Turned(int turns, PageSize size) => (turns % 4) switch
+    public Field Turned(int turns, PageSize size)
     {
-        1 => this with { X = size.Height - Y - Height, Y = X, Width = Height, Height = Width },
-        2 => this with { X = size.Width - X - Width, Y = size.Height - Y - Height },
-        3 => this with { X = Y, Y = size.Width - X - Width, Width = Height, Height = Width },
-        _ => this,
-    };
+        var box = new Box(X, Y, Width, Height).Turned(turns, size);
+        return this with { X = box.X, Y = box.Y, Width = box.Width, Height = box.Height };
+    }
 
     public FieldValue Value => IsButton ? new FieldValue(Page, Index, "", IsOn) : new FieldValue(Page, Index, Text, false);
 }

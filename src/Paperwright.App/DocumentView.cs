@@ -79,6 +79,7 @@ public sealed partial class DocumentView : Decorator
         _images.Clear();
         _outlines.Clear();
         ForgetForm();
+        ForgetReview();
         _selected = _hovered = null;
         _drag = null;
         _dragged = null;
@@ -94,6 +95,7 @@ public sealed partial class DocumentView : Decorator
         {
             _hovered = null;
             _focused = null;
+            ForgetPlaces();
             Layout();
         }
         RefreshForm();
@@ -195,16 +197,20 @@ public sealed partial class DocumentView : Decorator
         }
         if (last + 1 < _tops.Length) RequestRender(last + 1);
 
-        foreach (var placement in Session.Placements)
+        // Highlights first, so that signatures lie on top of them.
+        foreach (var placement in Session.Placements.OrderBy(p => p.Content is not StampHighlight))
         {
             var shown = _dragged?.Id == placement.Id ? _dragged : placement;
             if (shown.Page < first || shown.Page > last || shown.Id == _editor?.Placement?.Id) continue;
             var rect = ToView(shown);
             using var turned = context.PushTransform(Turn(rect.Center, shown.Angle));
             DrawStamp(context, shown.Content, rect);
-            if (placement.Id == _selected) DrawSelection(context, rect, TurnHandle(shown));
+            if (placement.Id == _selected && shown.Content is Remark) context.DrawRectangle(SelectionPen, rect.Inflate(3));
+            else if (placement.Id == _selected) DrawSelection(context, rect, TurnHandle(shown));
             else if (placement.Id == _hovered) context.DrawRectangle(HoverPen, rect.Inflate(3));
         }
+
+        DrawReview(context, first, last);
 
         if (PlacingPreview() is { } preview)
         {
@@ -227,6 +233,11 @@ public sealed partial class DocumentView : Decorator
 
     private void DrawStamp(DrawingContext context, Stamp content, Rect rect)
     {
+        if (content is Remark remark)
+        {
+            DrawRemark(context, remark, rect);
+            return;
+        }
         if (content is Outlined outlined)
         {
             if (!_outlines.TryGetValue(outlined, out var outline))
@@ -327,7 +338,10 @@ public sealed partial class DocumentView : Decorator
     public void StartPlacing(PlacingItem item)
     {
         FinishEditing();
-        if (Session is not { Pdf.MayModify: true }) return;
+        if (item.Content is Remark ? !MayRemark : Session is not { Pdf.MayModify: true }) return;
+        SetHighlighting(false);
+        _marked = null;
+        SelectedRemark = null;
         Placing = item;
         _selected = null;
         Cursor = new Cursor(item.Content is null ? StandardCursorType.Ibeam : StandardCursorType.Cross);
@@ -354,11 +368,11 @@ public sealed partial class DocumentView : Decorator
         return item.Content is null ? null : Placement.Centred(item.Content, page, Session.Pages[page], at.X, at.Y, item.Width);
     }
 
-    private Placement? HitPlacement(Point point) => Session?.Placements.LastOrDefault(p => ToView(p).Inflate(3).Contains(Unturned(p, point)));
+    private Placement? HitPlacement(Point point) => Session?.Placements.LastOrDefault(p => p.Content is not StampHighlight && ToView(p).Inflate(3).Contains(Unturned(p, point)));
 
     private (bool Left, bool Top)? HitHandle(Point point)
     {
-        if (Selected is not { } selected) return null;
+        if (Selected is not { Content: not Remark } selected) return null;
         point = Unturned(selected, point);
         var corners = Corners(ToView(selected));
         for (var i = 3; i >= 0; i--)
@@ -368,7 +382,7 @@ public sealed partial class DocumentView : Decorator
     }
 
     private bool HitTurnHandle(Point point) =>
-        Selected is { } selected && Unturned(selected, point) - TurnHandle(selected) is var away && Math.Sqrt(away.X * away.X + away.Y * away.Y) <= HandleReach;
+        Selected is { Content: not Remark } selected && Unturned(selected, point) - TurnHandle(selected) is var away && Math.Sqrt(away.X * away.X + away.Y * away.Y) <= HandleReach;
 
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
@@ -381,7 +395,12 @@ public sealed partial class DocumentView : Decorator
         var button = e.GetCurrentPoint(this).Properties;
         if (button.IsRightButtonPressed && Placing is null && _drag is null)
         {
-            Select(HitPlacement(point)?.Id); // So that the menu is about the image under the mouse.
+            if (HasMarkedText && IsOnText(point)) return; // The menu is about the selected text.
+            _marked = null;
+            SelectRemarkAt(point);
+            if (HitPlacement(point) is { } under) (_selected, SelectedRemark) = (under.Id, null); // So that the menu is about the image under the mouse.
+            InvalidateVisual();
+            StateChanged?.Invoke();
             return;
         }
         if (!button.IsLeftButtonPressed) return;
@@ -396,6 +415,12 @@ public sealed partial class DocumentView : Decorator
                 return;
             }
             if (PlacingPreview() is not { } placement) return;
+            if (placement.Content is StampNote)
+            {
+                StopPlacing();
+                EditComment(placement);
+                return;
+            }
             // Boxes usually come in numbers, so a mark stays in hand until Esc.
             if (placement.Content is not StampMark)
             {
@@ -407,7 +432,9 @@ public sealed partial class DocumentView : Decorator
             return;
         }
 
-        if (HitHandle(point) is { } handle) _drag = new Drag(DragKind.Resize, Selected!, point, handle.Left, handle.Top);
+        SelectedRemark = null;
+        if (IsHighlighting) StartMarking(point, e.ClickCount, e.KeyModifiers.HasFlag(KeyModifiers.Shift));
+        else if (HitHandle(point) is { } handle) _drag = new Drag(DragKind.Resize, Selected!, point, handle.Left, handle.Top);
         else if (HitTurnHandle(point)) _drag = new Drag(DragKind.Turn, Selected!, point);
         else
         {
@@ -419,6 +446,17 @@ public sealed partial class DocumentView : Decorator
                 return;
             }
             _focused = null;
+            if (e.ClickCount == 2) hit ??= HitHighlight(point);
+            // Also from beside the text, where a selection often begins.
+            if (hit is null && (e.ClickCount == 1 || IsOnText(point)))
+                StartMarking(point, e.ClickCount, e.KeyModifiers.HasFlag(KeyModifiers.Shift));
+            else _marked = null;
+            if (hit is null && !_marking) SelectRemarkAt(point);
+            if (hit is { Content: Remark } && e.ClickCount == 2)
+            {
+                EditComment(hit);
+                return;
+            }
             if (hit is { Content: StampText } && e.ClickCount == 2)
             {
                 EditText(hit);
@@ -426,7 +464,7 @@ public sealed partial class DocumentView : Decorator
             }
             if (hit is not null) _drag = new Drag(DragKind.Move, hit, point);
         }
-        if (_drag is not null) e.Pointer.Capture(this);
+        if (_drag is not null || _marking) e.Pointer.Capture(this);
         InvalidateVisual();
         StateChanged?.Invoke();
     }
@@ -451,12 +489,17 @@ public sealed partial class DocumentView : Decorator
             return;
         }
 
+        if (_marking) { MarkTo(point); return; }
+        ShowComment(point);
+        if (IsHighlighting) return;
+
         var hovered = HitPlacement(point)?.Id;
         Cursor = HitHandle(point) is { } handle
             ? new Cursor((handle.Left == handle.Top) == (Selected!.Angle % 180 is < 45 or > 135) ? StandardCursorType.TopLeftCorner : StandardCursorType.TopRightCorner)
             : HitTurnHandle(point) ? new Cursor(StandardCursorType.Hand)
             : hovered is not null ? new Cursor(StandardCursorType.SizeAll)
-            : HitField(point) is { } field ? new Cursor(field.Kind == FieldKind.Text ? StandardCursorType.Ibeam : StandardCursorType.Hand) : Cursor.Default;
+            : HitField(point) is { } field ? new Cursor(field.Kind == FieldKind.Text ? StandardCursorType.Ibeam : StandardCursorType.Hand)
+            : IsOnText(point) ? new Cursor(StandardCursorType.Ibeam) : Cursor.Default;
         if (hovered == _hovered) return;
         _hovered = hovered;
         InvalidateVisual();
@@ -494,6 +537,11 @@ public sealed partial class DocumentView : Decorator
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
     {
         base.OnPointerReleased(e);
+        if (_marking)
+        {
+            EndMarking(e.GetPosition(this));
+            e.Pointer.Capture(null);
+        }
         if (_drag is null) return;
         EndDrag(true); // First, because letting go of the mouse capture cancels a drag that is still open.
         e.Pointer.Capture(null);
@@ -502,6 +550,7 @@ public sealed partial class DocumentView : Decorator
     protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
     {
         base.OnPointerCaptureLost(e);
+        EndMarking(null);
         EndDrag(false);
     }
 
@@ -523,6 +572,7 @@ public sealed partial class DocumentView : Decorator
         base.OnPointerExited(e);
         _pointer = null;
         _hovered = null;
+        ShowComment(null);
         InvalidateVisual();
     }
 
@@ -538,12 +588,12 @@ public sealed partial class DocumentView : Decorator
     {
         if (placement.Content is StampImage image) ImageUsed?.Invoke(image, placement.Width);
         else if (placement.FontSize is { } size) TextSize = Math.Round(size, 1);
-        else MarkSize = placement.Width;
+        else if (placement.Content is StampMark) MarkSize = placement.Width;
     }
 
     public void DuplicateSelected()
     {
-        if (Selected is not { } selected || _drag is not null) return;
+        if (Selected is not { Content: not Remark } selected || _drag is not null) return;
         const double offset = 14;
         var copy = (selected with { Id = Guid.NewGuid(), X = selected.X + offset, Y = selected.Y + offset }).KeepInside(Session!.Pages[selected.Page]);
         _selected = copy.Id;
@@ -552,10 +602,10 @@ public sealed partial class DocumentView : Decorator
 
     public void TurnSelected(double angle)
     {
-        if (Selected is { } selected && _drag is null) Session!.Replace(selected.Turned(angle, Session.Pages[selected.Page]));
+        if (Selected is { Content: not Remark } selected && _drag is null) Session!.Replace(selected.Turned(angle, Session.Pages[selected.Page]));
     }
 
-    public int RepeatSelectedOnEveryPage() => Selected is { } selected && _drag is null ? Session!.RepeatOnEveryPage(selected) : 0;
+    public int RepeatSelectedOnEveryPage() => Selected is { Content: not Remark } selected && _drag is null ? Session!.RepeatOnEveryPage(selected) : 0;
 
     public void DeleteSelected()
     {
@@ -567,17 +617,26 @@ public sealed partial class DocumentView : Decorator
         base.OnKeyDown(e);
         if (e.Handled || _editor is not null) return;
         if (OnFieldKey(e.Key, e.KeyModifiers)) { e.Handled = true; return; }
-        if (e.Key == Key.Escape && (Placing is not null || _drag is not null || _selected is not null))
+        if (e.Key == Key.Escape && (Placing is not null || _drag is not null || _selected is not null || SelectedRemark is not null || _marked is not null || IsHighlighting))
         {
             if (_drag is not null) EndDrag(false);
             else if (Placing is not null) StopPlacing();
-            else Select(null);
+            else if (_marked is not null) ClearMarkedText();
+            else if (IsHighlighting) SetHighlighting(false);
+            else SelectRemark(null);
+            e.Handled = true;
+        }
+        else if (SelectedRemark is not null && e.Key is Key.Delete or Key.Back)
+        {
+            RemoveSelectedRemark();
             e.Handled = true;
         }
         else if (Selected is { } selected && _drag is null)
         {
             if (e.Key is Key.Delete or Key.Back) { DeleteSelected(); e.Handled = true; return; }
             if (e.Key is Key.Enter or Key.F2 && selected.Content is StampText) { EditText(selected); e.Handled = true; return; }
+            if (e.Key is Key.Enter or Key.F2 && selected.Content is Remark) { EditComment(selected); e.Handled = true; return; }
+            if (selected.Content is StampHighlight) return; // It belongs to its text.
             var step = e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? 10 : 1;
             var (dx, dy) = e.Key switch
             {

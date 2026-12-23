@@ -1,6 +1,6 @@
 # Paperwright
 
-A Windows and Linux app for signing PDFs with an image of your signature, writing on them, filling in their forms, arranging their pages and printing them.
+A Windows and Linux app for signing PDFs with an image of your signature, writing on them, filling in their forms, commenting on them, arranging their pages and printing them.
 Add your signature once and reuse it on any document. It places a picture; it is not a certificate-based (PAdES) signature.
 
 [![Tests](https://github.com/Deusy94/paperwright/actions/workflows/tests.yml/badge.svg)](https://github.com/Deusy94/paperwright/actions/workflows/tests.yml)
@@ -36,6 +36,13 @@ Paperwright does not run the scripts in a form, so totals are not worked out, an
 **Add a PDF** puts the pages of another file after the selected one; you can also drop a PDF there. The **…** menu saves the selected pages as a new file, or splits the PDF into one file per page.
 Signatures, text and form values stay on their pages, and everything can be undone. Removed pages are really gone from the saved file.
 
+**Find** (Ctrl+F) looks through all pages, whatever the capitals and accents; F3 goes to the next match. Scans have no text to find.
+Drag over text to select it, double-click for a word, and press Ctrl+C to copy.
+
+**Highlight** (Ctrl+H) marks the selected text. Without a selection it marks whatever you select next, until you press Esc.
+**Comment** (Ctrl+M) writes about the selected text, or puts a note where you click. The list of comments (F6) also shows those that were in the PDF already, and there you can give the name that goes with yours.
+Other PDF programs show them as normal comments.
+
 **Print** (Ctrl+P) prints what is on the screen, saved or not.
 
 The library is in `%APPDATA%\Paperwright\Library`, or `~/.config/Paperwright/Library` on Linux. The **…** button next to **My images** encrypts the images with a password.
@@ -59,17 +66,17 @@ Needs the [.NET 10 SDK](https://dotnet.microsoft.com/download).
 The last command makes `dist/Paperwright.exe`, one file that needs nothing installed.
 To make the installer from it, use [NSIS](https://nsis.sourceforge.io) 3:
 
-    makensis -DVERSION=0.5.0 installer/Paperwright.nsi
+    makensis -DVERSION=0.6.0 installer/Paperwright.nsi
 
 For Linux, this makes the `.deb` and `.tar.gz` packages in `dist`, and has to run on Linux:
 
     dotnet publish src/Paperwright.App -c Release -r linux-x64 -o dist/linux-x64
-    installer/linux/build.sh 0.5.0
+    installer/linux/build.sh 0.6.0
 
 ## Layout
 
 - `src/Paperwright.Core`: PDF reading and writing (PDFium), image clean-up, the library, undo and saving. No user interface.
-- `src/Paperwright.App`: the windows. `DocumentView` draws the pages, handles the mouse, and has the text boxes for typing and forms. `PageStrip` is the panel with small pages.
+- `src/Paperwright.App`: the windows. `DocumentView` draws the pages, handles the mouse, has the text boxes for typing and forms, and selects text. `PageStrip` is the panel with small pages.
 - `installer`: the Windows setup program and the Linux packages.
 - `tests/Paperwright.Tests`: checks saved PDFs pixel by pixel, and drives the real windows with a simulated mouse.
 
@@ -78,6 +85,7 @@ For Linux, this makes the `.deb` and `.tar.gz` packages in `dist`, and has to ru
 - The original bytes are kept, and only the change is added after them (`PdfAppender`). Each image is stored once, however many pages use it.
 - Text is written with Liberation Sans, and only the letters that were used are stored. Filled-in fields get a new value and a new picture of it, also in that font.
 - On a page where a form field or note lies under the image, the image is added as a locked stamp or button above it.
+- Highlights and comments become annotations. When you remove one that was in the PDF, it is no longer shown or listed, but its old bytes stay in the file. Do not count on this to remove something secret.
 - Protected PDFs and files with a damaged structure are written by PDFium instead, which stores the existing objects again. Text becomes a picture there.
 - Each result is reopened before it is written to disk. Everything must be where it was placed, form fields must have their new values, and pages are drawn and compared with the original: up to 20 of them, or all when PDFium wrote the file. If something else changed, nothing is saved.
 - Each save starts from the original, so saving twice does not add anything twice.

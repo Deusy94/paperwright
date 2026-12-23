@@ -1,7 +1,7 @@
 <Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:app="using:Paperwright.App" x:Class="Paperwright.App.MainWindow"
         Title="Paperwright" Icon="avares://Paperwright/Assets/app.ico"
-        Width="1180" Height="800" MinWidth="760" MinHeight="480" WindowStartupLocation="CenterScreen">
+        Width="1180" Height="800" MinWidth="920" MinHeight="480" WindowStartupLocation="CenterScreen">
   <DockPanel>
     <Border DockPanel.Dock="Top" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Padding="10,8">
       <Grid ColumnDefinitions="Auto,*,Auto">
@@ -29,6 +29,8 @@
           <Button x:Name="RedoButton" Classes="tool" ToolTip.Tip="Redo (Ctrl+Y)" AutomationProperties.Name="Redo"><Path Classes="icon" Data="{StaticResource IconRedo}" /></Button>
         </StackPanel>
         <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2">
+          <Button x:Name="FindButton" Classes="tool" ToolTip.Tip="Find text (Ctrl+F)" AutomationProperties.Name="Find text"><Path Classes="icon" Data="{StaticResource IconFind}" /></Button>
+          <Button x:Name="CommentsButton" Classes="tool" Margin="0,0,14,0" ToolTip.Tip="Show the list of highlights and comments (F6)" AutomationProperties.Name="List of comments"><Path Classes="icon" Data="{StaticResource IconComment}" /></Button>
           <StackPanel x:Name="PagePanel" Orientation="Horizontal" Spacing="6" Margin="0,0,14,0">
             <TextBlock Text="Page" VerticalAlignment="Center" Foreground="{StaticResource Muted}" />
             <TextBox x:Name="PageBox" Width="46" MinWidth="0" MinHeight="30" Height="30" Padding="4,4" TextAlignment="Center" MaxLength="5"
@@ -65,6 +67,14 @@
             <StackPanel Spacing="1"><Path Classes="icon" Data="{StaticResource IconCross}" HorizontalAlignment="Center" /><TextBlock Text="Cross" FontSize="12" HorizontalAlignment="Center" /></StackPanel>
           </Button>
         </Grid>
+        <Grid DockPanel.Dock="Top" ColumnDefinitions="*,*" Margin="-3,4,-3,0">
+          <Button x:Name="HighlightButton" Classes="tool pad" Grid.Column="0" ToolTip.Tip="Highlight the selected text, or text you select next (Ctrl+H)">
+            <StackPanel Spacing="1"><Path Classes="icon" Data="{StaticResource IconHighlight}" HorizontalAlignment="Center" /><TextBlock Text="Highlight" FontSize="12" HorizontalAlignment="Center" /></StackPanel>
+          </Button>
+          <Button x:Name="CommentButton" Classes="tool pad" Grid.Column="1" ToolTip.Tip="Comment on the selected text, or at a place you click (Ctrl+M)">
+            <StackPanel Spacing="1"><Path Classes="icon" Data="{StaticResource IconComment}" HorizontalAlignment="Center" /><TextBlock Text="Comment" FontSize="12" HorizontalAlignment="Center" /></StackPanel>
+          </Button>
+        </Grid>
         <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="0,10,0,2">
           <TextBlock Text="My images" FontWeight="SemiBold" VerticalAlignment="Center" />
           <Button x:Name="LibraryButton" Grid.Column="1" Classes="tool" Height="28" MinWidth="32" Padding="6,0" ToolTip.Tip="Library options" AutomationProperties.Name="Library options">
@@ -73,6 +83,8 @@
         </Grid>
         <StackPanel x:Name="SelectionPanel" DockPanel.Dock="Bottom" Spacing="8" Margin="0,14,0,0" IsVisible="False">
           <TextBlock x:Name="SelectionTitle" FontWeight="SemiBold" />
+          <TextBlock x:Name="SelectionNote" TextWrapping="Wrap" MaxLines="6" TextTrimming="CharacterEllipsis" Foreground="{StaticResource Muted}" />
+          <Button x:Name="EditCommentButton" Classes="plain" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center">Edit comment</Button>
           <Button x:Name="EveryPageButton" Classes="plain" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
                   ToolTip.Tip="Repeat it at the same place on all other pages">Put on every page</Button>
           <Grid ColumnDefinitions="*,8,*">
@@ -87,6 +99,10 @@
             <Button x:Name="LargerButton" Classes="tool" Height="30" MinWidth="30" Padding="2,0" ToolTip.Tip="Larger text" AutomationProperties.Name="Larger text"><Path Classes="icon" Data="{StaticResource IconPlus}" /></Button>
           </StackPanel>
           <StackPanel x:Name="Swatches" Grid.Column="2" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center" />
+        </Grid>
+        <Grid x:Name="HighlightPanel" DockPanel.Dock="Bottom" ColumnDefinitions="*,Auto" Margin="0,14,0,0" IsVisible="False">
+          <TextBlock Text="Colour" VerticalAlignment="Center" />
+          <StackPanel x:Name="HighlightSwatches" Grid.Column="1" Orientation="Horizontal" Spacing="2" />
         </Grid>
         <Button x:Name="AddImageButton" DockPanel.Dock="Bottom" Classes="plain" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Margin="0,10,0,0" ToolTip.Tip="Choose a file, or paste a copied image with Ctrl+V">Add image…</Button>
         <Panel>
@@ -111,6 +127,32 @@
         </StackPanel>
         <Button x:Name="AddPagesButton" DockPanel.Dock="Bottom" Classes="plain" Margin="14,10,14,12" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" ToolTip.Tip="Add the pages of another PDF after the selected page">Add a PDF…</Button>
         <ScrollViewer x:Name="PagesScroller" AllowAutoHide="False"><app:PageStrip x:Name="Pages" VerticalAlignment="Top" AutomationProperties.Name="Pages" /></ScrollViewer>
+      </DockPanel>
+    </Border>
+
+    <Border x:Name="CommentsPanel" DockPanel.Dock="Right" Width="270" BorderBrush="{StaticResource Line}" BorderThickness="1,0,0,0" IsVisible="False">
+      <DockPanel Margin="0,12,0,12">
+        <TextBlock x:Name="CommentsTitle" DockPanel.Dock="Top" FontWeight="SemiBold" Margin="14,0,14,8" />
+        <StackPanel DockPanel.Dock="Bottom" Margin="14,10,14,0" Spacing="4">
+          <TextBlock Text="Your name on new comments" FontSize="12.5" Foreground="{StaticResource Muted}" />
+          <TextBox x:Name="AuthorBox" PlaceholderText="No name" MaxLength="100" AutomationProperties.Name="Your name on new comments" />
+        </StackPanel>
+        <Panel>
+          <TextBlock x:Name="NoComments" Margin="14,0" TextWrapping="Wrap" LineHeight="20" Foreground="{StaticResource Muted}" />
+          <ListBox x:Name="CommentsList" Background="Transparent" ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="Highlights and comments" />
+        </Panel>
+      </DockPanel>
+    </Border>
+
+    <Border x:Name="FindBar" DockPanel.Dock="Top" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Padding="12,6" IsVisible="False">
+      <DockPanel>
+        <Button x:Name="FindCloseButton" DockPanel.Dock="Right" Classes="tool" Height="30" MinWidth="30" Padding="2,0" ToolTip.Tip="Close (Esc)" AutomationProperties.Name="Close the search"><Path Classes="icon" Data="{StaticResource IconCross}" /></Button>
+        <StackPanel Orientation="Horizontal" Spacing="4">
+          <TextBox x:Name="FindBox" Width="240" MinHeight="30" Height="30" Padding="8,4" MaxLength="200" PlaceholderText="Find in this PDF" AutomationProperties.Name="Find in this PDF" />
+          <Button x:Name="FindPreviousButton" Classes="tool" Height="30" MinWidth="30" Padding="2,0" ToolTip.Tip="Previous (Shift+F3)" AutomationProperties.Name="Previous match"><Path Classes="icon" Data="{StaticResource IconUp}" /></Button>
+          <Button x:Name="FindNextButton" Classes="tool" Height="30" MinWidth="30" Padding="2,0" ToolTip.Tip="Next (F3)" AutomationProperties.Name="Next match"><Path Classes="icon" Data="{StaticResource IconDown}" /></Button>
+          <TextBlock x:Name="FindResult" Margin="8,0,0,0" VerticalAlignment="Center" Foreground="{StaticResource Muted}" />
+        </StackPanel>
       </DockPanel>
     </Border>
 

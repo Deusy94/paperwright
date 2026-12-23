@@ -10,13 +10,24 @@ internal readonly record struct Drawing(Stamp Content, double A, double B, doubl
 {
     /// <summary>How many objects it becomes in the page content. Each line of text is one, unless it is blank.</summary>
     public int ObjectCount => Content is StampText text ? text.Lines.Count(l => !string.IsNullOrWhiteSpace(l)) : 1;
+
+    /// <summary>Where a point of the content goes. (0, 0) is its top left corner and (1, 1) its bottom right.</summary>
+    public (double X, double Y) At(double across, double down) => (A * across + C * (1 - down) + E, B * across + D * (1 - down) + F);
 }
 
 /// <summary>What to add to a PDF.</summary>
 /// <param name="Drawings">By page.</param>
 /// <param name="AsStamps">Pages where drawings become locked stamps, which lie above form fields, instead of page content.</param>
 /// <param name="Fields">New values of form fields, by name.</param>
-internal sealed record Additions(IReadOnlyDictionary<int, List<Drawing>> Drawings, IReadOnlySet<int> AsStamps, IReadOnlyDictionary<string, FieldValue> Fields);
+internal sealed record Additions(IReadOnlyDictionary<int, List<Drawing>> Drawings, IReadOnlySet<int> AsStamps, IReadOnlyDictionary<string, FieldValue> Fields)
+{
+    /// <summary>Highlights and notes, by page.</summary>
+    public IReadOnlyDictionary<int, List<Drawing>> Remarks { get; init; } = new Dictionary<int, List<Drawing>>();
+    /// <summary>Annotations to take out. Not together with other changes, as it changes the numbers of the rest.</summary>
+    public IReadOnlyCollection<RemovedRemark> Removed { get; init; } = [];
+    /// <summary>Annotations that are not shown any more but stay in the file.</summary>
+    public IReadOnlyCollection<RemovedRemark> Hidden { get; init; } = [];
+}
 
 /// <summary>Changes a PDF by writing only what is new after the original bytes. Each image is stored once, however often it is used.</summary>
 internal sealed partial class PdfAppender
@@ -59,7 +70,9 @@ internal sealed partial class PdfAppender
     private byte[] Write(Additions additions)
     {
         Text("\n");
+        Remove(additions.Removed);
         if (additions.Fields.Count > 0) Fill(additions.Fields);
+        Hide(additions.Hidden);
         Reference? save = null;
         foreach (var (number, items) in additions.Drawings.OrderBy(d => d.Key))
         {
@@ -71,6 +84,12 @@ internal sealed partial class PdfAppender
                 save ??= Stream("", "q\n"u8.ToArray());
                 AddToContent(page, items, save.Value);
             }
+        }
+        foreach (var (number, items) in additions.Remarks.OrderBy(d => d.Key))
+        {
+            var page = _pages[number];
+            _edited[page.Id.Number] = (page.Id, page.Values);
+            AddRemarks(page, items);
         }
         if (_newFields.Count > 0) AddFields();
         _finish?.Invoke();
@@ -132,10 +151,10 @@ internal sealed partial class PdfAppender
         if (item.Content is StampImage image) return $"q {Matrix(item)} cm {name("XObject", Image(image))} Do Q\n";
 
         var outlined = (Outlined)item.Content;
-        var colour = $"{Number(outlined.Colour.Red / 255.0)} {Number(outlined.Colour.Green / 255.0)} {Number(outlined.Colour.Blue / 255.0)} rg";
+        var colour = $"{Components(outlined.Colour)} rg";
         if (outlined is StampMark mark)
         {
-            var path = mark.Corners.Select((c, i) => $"{Number(item.A * c.X + item.C * (1 - c.Y) + item.E)} {Number(item.B * c.X + item.D * (1 - c.Y) + item.F)} {(i == 0 ? "m" : "l")}");
+            var path = mark.Corners.Select((c, i) => $"{Point(item, c.X, c.Y)} {(i == 0 ? "m" : "l")}");
             return $"q {colour} {string.Join(' ', path)} h f Q\n";
         }
 
@@ -164,8 +183,7 @@ internal sealed partial class PdfAppender
     /// </summary>
     private void AddStamps(PdfObjects.Page page, List<Drawing> items)
     {
-        var annotations = page.Values.TryGetValue("Annots", out var existing) && _objects.Resolve(existing) is not null
-            ? _objects.Array(existing).Select(Source).ToList() : [];
+        var annotations = Annotations(page);
         // Some forms ask readers to redraw every field, and not all of them keep the picture then.
         var inForm = Form() is { } form && !(form.TryGetValue("NeedAppearances", out var redraw) && _objects.Resolve(redraw) is { } answer && answer.Span.SequenceEqual("true"u8));
         foreach (var item in items)

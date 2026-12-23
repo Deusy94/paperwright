@@ -1,7 +1,7 @@
 #!/bin/sh
-# Makes the Linux packages from dist/linux-x64 (see README). Usage: installer/linux/build.sh 0.5.0
+# Makes the Linux packages from dist/linux-x64 (see README). Usage: installer/linux/build.sh 0.6.0
 set -eu
-version=${1:?Pass the version, for example 0.5.0}
+version=${1:?Pass the version, for example 0.6.0}
 root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT

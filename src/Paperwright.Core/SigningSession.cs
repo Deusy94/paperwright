@@ -5,11 +5,12 @@ namespace Paperwright.Core;
 /// <summary>One open PDF, what was placed on it and filled in, and the undo history.</summary>
 public sealed class SigningSession : IDisposable
 {
-    private sealed record State(IReadOnlyList<Placement> Placements, ImmutableDictionary<string, FieldValue> Fields, ImmutableList<PageSource> Arrangement)
+    private sealed record State(IReadOnlyList<Placement> Placements, ImmutableDictionary<string, FieldValue> Fields, ImmutableList<PageSource> Arrangement,
+        ImmutableHashSet<RemovedRemark> Removed)
     {
         public bool IsSameAs(State other) => ReferenceEquals(this, other)
             || Placements.SequenceEqual(other.Placements) && Fields.Count == other.Fields.Count && Fields.All(other.Fields.Contains)
-                && Arrangement.SequenceEqual(other.Arrangement);
+                && Arrangement.SequenceEqual(other.Arrangement) && Removed.SetEquals(other.Removed);
     }
 
     private readonly Stack<State> _undo = [], _redo = [];
@@ -28,6 +29,9 @@ public sealed class SigningSession : IDisposable
     public IReadOnlyList<Placement> Placements => _current.Placements;
     /// <summary>The form fields that were filled in or changed here, by name.</summary>
     public IReadOnlyDictionary<string, FieldValue> Fields => _current.Fields;
+
+    /// <summary>The highlights and comments of the opened file that were removed here.</summary>
+    public IReadOnlySet<RemovedRemark> Removed => _current.Removed;
 
     /// <summary>The pages in their present order.</summary>
     public IReadOnlyList<PageSource> Arrangement => _current.Arrangement;
@@ -56,17 +60,18 @@ public sealed class SigningSession : IDisposable
         _password = password;
         Pdf = new PdfFile(File.ReadAllBytes(path), password);
         _original = [.. Enumerable.Range(0, Pdf.Pages.Count).Select(i => new PageSource(Pdf, i))];
-        _saved = _current = new State([], ImmutableDictionary<string, FieldValue>.Empty, _original);
+        _saved = _current = new State([], ImmutableDictionary<string, FieldValue>.Empty, _original, []);
     }
 
     public Placement? Find(Guid id) => Placements.FirstOrDefault(p => p.Id == id);
 
     /// <summary>Puts back what was on the pages when the app last stopped unexpectedly.</summary>
     /// <param name="arrangement">The order of the pages, or null when it was that of the file.</param>
-    public void Restore(IEnumerable<Placement> placements, IReadOnlyDictionary<string, FieldValue>? fields = null, IEnumerable<PageSource>? arrangement = null)
+    public void Restore(IEnumerable<Placement> placements, IReadOnlyDictionary<string, FieldValue>? fields = null, IEnumerable<PageSource>? arrangement = null,
+        IEnumerable<RemovedRemark>? removed = null)
     {
         var pages = arrangement?.ToImmutableList() ?? _original;
-        Commit(new State([.. placements.Where(p => p.Page >= 0 && p.Page < pages.Count)], (fields ?? new Dictionary<string, FieldValue>()).ToImmutableDictionary(), pages));
+        Commit(new State([.. placements.Where(p => p.Page >= 0 && p.Page < pages.Count)], (fields ?? new Dictionary<string, FieldValue>()).ToImmutableDictionary(), pages, [.. removed ?? []]));
     }
 
     // ---- Pages
@@ -140,7 +145,11 @@ public sealed class SigningSession : IDisposable
         Commit(_current with { Fields = same ? _current.Fields.Remove(name) : _current.Fields.SetItem(name, value) });
     }
 
-    public void Add(Placement placement) => Commit([.. Placements, placement]);
+    public void Add(params IReadOnlyList<Placement> placements) => Commit([.. Placements, .. placements]);
+
+    /// <summary>Removes a highlight or comment that was in the opened file, together with the answers to it.</summary>
+    public void Remove(ExistingRemark remark) =>
+        Commit(_current with { Removed = _current.Removed.Union(remark.Together.Select(i => new RemovedRemark(remark.Page, i))) });
 
     /// <summary>Repeats something at the same place on all other pages, as one step to undo.</summary>
     /// <returns>How many copies were added. Pages that already have it there are left alone.</returns>
@@ -183,7 +192,7 @@ public sealed class SigningSession : IDisposable
         Changed?.Invoke();
     }
 
-    public bool IsPlain => Placements.Count + Fields.Count == 0 && !IsArranged;
+    public bool IsPlain => Placements.Count + Fields.Count + Removed.Count == 0 && !IsArranged;
     /// <summary>Opens a result of <see cref="ComposeAsync"/>, which may need the same password as the original.</summary>
     public PdfFile OpenComposed(byte[] bytes) => new(bytes, _password);
 
@@ -204,10 +213,15 @@ public sealed class SigningSession : IDisposable
 
     private byte[] Compose(State state)
     {
-        if (state.Arrangement.SequenceEqual(_original)) return Pdf.Compose(state.Placements, state.Fields);
-        // First the form, while its pages are as in the file, and at the end what lies on the pages.
-        using var filled = state.Fields.Count == 0 ? null : new PdfFile(Pdf.Compose([], state.Fields), _password);
-        var arranged = PdfFile.Arrange(filled ?? Pdf, filled is null ? state.Arrangement : [.. state.Arrangement.Select(p => p.File == Pdf ? p with { File = filled } : p)]);
+        // First what is taken away, then the form, while its pages are as in the file, and at the end what lies on the pages.
+        using var cleaned = state.Removed.Count == 0 ? null : new PdfFile(Pdf.Without(state.Removed), _password);
+        var fields = state.Removed.Count == 0 ? state.Fields : state.Fields.ToImmutableDictionary(f => f.Key,
+            f => f.Value with { Index = f.Value.Index - state.Removed.Count(r => r.Page == f.Value.Page && r.Index < f.Value.Index) });
+        var main = cleaned ?? Pdf;
+        if (state.Arrangement.SequenceEqual(_original)) return main.Compose(state.Placements, fields);
+        using var filled = fields.Count == 0 ? null : new PdfFile(main.Compose([], fields), _password);
+        main = filled ?? main;
+        var arranged = PdfFile.Arrange(main, main == Pdf ? state.Arrangement : [.. state.Arrangement.Select(p => p.File == Pdf ? p with { File = main } : p)]);
         if (state.Placements.Count == 0) return arranged;
         using var result = new PdfFile(arranged);
         return result.Compose(state.Placements);
