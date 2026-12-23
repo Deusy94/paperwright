@@ -446,7 +446,9 @@ public sealed partial class DocumentView : Decorator
                 return;
             }
             _focused = null;
-            if (hit is null && (IsOnText(point) || e.KeyModifiers.HasFlag(KeyModifiers.Shift) && _marked is not null))
+            if (e.ClickCount == 2) hit ??= HitHighlight(point);
+            // Also from beside the text, where a selection often begins.
+            if (hit is null && (e.ClickCount == 1 || IsOnText(point)))
                 StartMarking(point, e.ClickCount, e.KeyModifiers.HasFlag(KeyModifiers.Shift));
             else _marked = null;
             if (hit is null && !_marking) SelectRemarkAt(point);

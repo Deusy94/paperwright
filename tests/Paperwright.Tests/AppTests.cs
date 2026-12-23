@@ -579,7 +579,7 @@ public sealed class AppTests : IDisposable
 
         // Select and copy.
         var title = Line(0, "Service agreement");
-        DragMouse(window, OnPage(window, 0, title.X + 1, title.CentreY), OnPage(window, 0, title.Right - 1, title.CentreY));
+        DragMouse(window, OnPage(window, 0, title.X - 25, title.CentreY), OnPage(window, 0, title.Right + 25, title.CentreY));
         await Shot(window, "41-selected");
         Assert.Equal("Service agreement", await Copied());
         Click(window, OnPage(window, 0, 500, 60));
@@ -621,6 +621,10 @@ public sealed class AppTests : IDisposable
         await Shot(window, "42-commenting");
         Click(window, OnPage(window, 0, 500, 60));
         Assert.Equal("Which one? 漢", ((Remark)session.Placements[0].Content).Comment);
+        Click(window, word);
+        Click(window, word);
+        Assert.True(view.IsCommenting);
+        Press(window, Key.Escape, PhysicalKey.Escape);
         Click(window, Get<Button>(window, "CommentButton"));
         Click(window, OnPage(window, 0, 480, 100));
         Assert.True(view.IsCommenting);
