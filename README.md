@@ -3,9 +3,13 @@
 A Windows and Linux app for signing PDFs with an image of your signature, writing on them, filling in their forms, arranging their pages and printing them.
 Add your signature once and reuse it on any document. It places a picture; it is not a certificate-based (PAdES) signature.
 
+[![Tests](https://github.com/Deusy94/paperwright/actions/workflows/tests.yml/badge.svg)](https://github.com/Deusy94/paperwright/actions/workflows/tests.yml)
+
 ## Install
 
-- **Windows** 10 or 11: run `Paperwright-…-setup.exe`. It needs no administrator rights.
+Download the file for your system from the [Releases page](https://github.com/Deusy94/paperwright/releases). Paperwright is still a preview, so keep a copy of important PDFs.
+
+- **Windows** 10 or 11: run `Paperwright-…-setup.exe`. It needs no administrator rights. The installer is not digitally signed, so Windows may warn you before it runs.
 - **Debian 12, Ubuntu 22.04, Mint 21 or newer**, 64-bit Intel or AMD: `sudo apt install ./paperwright_…_amd64.deb`
 - **Other Linux**, such as Fedora, openSUSE or Arch: unpack `paperwright-…-linux-x64.tar.gz` and run `sh install.sh` in it, which adds Paperwright to your applications menu. `sh install.sh remove` takes it away.
 
