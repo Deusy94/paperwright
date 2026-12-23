@@ -28,3 +28,121 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libheif1 libheif-plugin-libde265 libtiff6
       - run: dotnet test
+
+  # Makes the downloads for both systems. They can be tried from the page of the run, also for a pull request.
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - name: Read the version
+        id: version
+        run: |
+          version=$(sed -n 's|.*<Version>\(.*\)</Version>.*|\1|p' Directory.Build.props)
+          [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::The version in Directory.Build.props must look like 1.2.3, not '$version'."; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Install NSIS
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y nsis
+      - name: Windows installer
+        run: |
+          dotnet publish src/Paperwright.App -c Release -r win-x64 -o dist
+          makensis -DVERSION=${{ steps.version.outputs.version }} installer/Paperwright.nsi
+      - name: Linux packages
+        run: |
+          dotnet publish src/Paperwright.App -c Release -r linux-x64 -o dist/linux-x64
+          sh installer/linux/build.sh ${{ steps.version.outputs.version }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: packages
+          path: |
+            dist/*-setup.exe
+            dist/*.deb
+            dist/*.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+
+  # Installs each package on its own system and sees whether the app starts and stays open.
+  try:
+    needs: package
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: packages
+      - name: Install and start on Windows
+        if: runner.os == 'Windows'
+        run: |
+          $setup = Start-Process (Get-Item *-setup.exe) -ArgumentList /S -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw "The installer stopped with code $($setup.ExitCode)." }
+          $app = Start-Process "$env:LOCALAPPDATA\Programs\Paperwright\Paperwright.exe" -ArgumentList --software-rendering -PassThru
+          if ($app.WaitForExit(20000)) { throw "Paperwright stopped with code $($app.ExitCode)." }
+          $app.Refresh()
+          if ($app.MainWindowHandle -eq 0) { throw 'Paperwright shows no window.' }
+          $app.Kill()
+      - name: Install and start on Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb ./*.deb
+          code=0
+          timeout 20 xvfb-run -a paperwright --software-rendering || code=$?
+          # 124 means that it was still running when the time was up.
+          [ $code -eq 124 ] || { echo "::error::Paperwright stopped with code $code."; exit 1; }
+
+  # A version that has no tag yet gets one, together with a page to download it from.
+  release:
+    needs: [test, package, try]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    concurrency: release
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.package.outputs.version }}
+    steps:
+      - name: See whether this version is new
+        id: check
+        run: |
+          tags=$(gh api "repos/$GH_REPO/git/matching-refs/tags/v$VERSION" --jq '.[].ref')
+          if grep -qxF "refs/tags/v$VERSION" <<< "$tags"; then
+            echo "Version $VERSION is already released. To make a new release, raise the version in Directory.Build.props." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/download-artifact@v8
+        if: steps.check.outputs.new
+        with:
+          name: packages
+          path: packages
+      - name: Tag and publish
+        if: steps.check.outputs.new
+        run: |
+          cat > notes.md <<NOTES
+          | Your system | Download |
+          | --- | --- |
+          | Windows 10 or 11 | \`Paperwright-$VERSION-setup.exe\` |
+          | Debian 12, Ubuntu 22.04, Mint 21 or newer | \`paperwright_${VERSION}_amd64.deb\` |
+          | Other Linux, 64-bit Intel or AMD | \`paperwright-$VERSION-linux-x64.tar.gz\` |
+
+          The Windows installer is not digitally signed, so Windows may warn you before it runs.
+          The [README](https://github.com/$GH_REPO/blob/v$VERSION/README.md) says how to install and use the app.
+          NOTES
+          # Versions before 1.0 are marked as a preview.
+          preview=()
+          if [[ $VERSION == 0.* ]]; then preview=(--prerelease); fi
+          gh release create "v$VERSION" packages/* --target "$GITHUB_SHA" --title "Paperwright $VERSION" --notes-file notes.md --generate-notes "${preview[@]}"
