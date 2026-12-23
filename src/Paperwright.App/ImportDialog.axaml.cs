@@ -7,9 +7,10 @@ namespace Paperwright.App;
 /// <summary>Shows how an image will look on the page and lets the user clean it up before it joins the library.</summary>
 public partial class ImportDialog : Window
 {
-    private readonly ImagePreparer _preparer;
+    private ImagePreparer _preparer;
     private PreparedImage? _prepared;
     private bool _working, _stale;
+    private int _turns;
 
     public string ImageName => string.IsNullOrWhiteSpace(NameBox.Text) ? "Signature" : NameBox.Text.Trim();
 
@@ -21,6 +22,7 @@ public partial class ImportDialog : Window
         ClearPaper.IsChecked = preparer.LooksLikeInkOnPaper;
         ClearPaper.IsCheckedChanged += (_, _) => Refresh();
         Strength.ValueChanged += (_, _) => Refresh();
+        TurnButton.Click += (_, _) => { _turns++; Refresh(); };
         AddButton.Click += (_, _) => Close(_prepared);
         CancelButton.Click += (_, _) => Close(null);
         Refresh();
@@ -38,7 +40,16 @@ public partial class ImportDialog : Window
             _stale = false;
             var (clear, strength) = (ClearPaper.IsChecked == true, Strength.Value);
             string? problem = null;
-            try { _prepared = await Task.Run(() => _preparer.Prepare(clear, strength)); }
+            var turns = _turns;
+            _turns = 0;
+            try
+            {
+                _prepared = await Task.Run(() =>
+                {
+                    for (; turns > 0; turns--) _preparer = _preparer.Turned();
+                    return _preparer.Prepare(clear, strength);
+                });
+            }
             catch (PdfException e) { _prepared = null; problem = e.Message; }
             Problem.Text = problem;
             Problem.IsVisible = problem is not null;

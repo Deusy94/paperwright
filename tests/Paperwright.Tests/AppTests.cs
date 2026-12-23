@@ -261,6 +261,75 @@ public sealed class AppTests : IDisposable
     }
 
     [AvaloniaFact]
+    public async Task Round_handle_turns_the_image_and_it_can_be_resized_and_moved_while_turned()
+    {
+        var window = NewWindow(_folder);
+        window.Show();
+        await window.OpenDocumentAsync(Samples.Path("contract.pdf"));
+        Dispatcher.UIThread.RunJobs();
+        var view = Get<DocumentView>(window, "Document");
+        view.Session!.Add(new Placement(Guid.NewGuid(), 0, 250, 200, 120, 60, Samples.Quarters()));
+        Dispatcher.UIThread.RunJobs();
+        Point InWindow(Point p) => view.TranslatePoint(p, window)!.Value;
+        var rect = view.ToView(view.Session.Placements[0]);
+        Click(window, InWindow(rect.Center));
+        var handle = new Point(rect.Center.X, rect.Top - 26);
+        DragMouse(window, InWindow(handle), InWindow(new Point(rect.Center.X + 100, rect.Center.Y - 100)));
+        var turned = view.Session.Placements[0];
+        Assert.Equal(45, turned.Angle, 1);
+        await Shot(window, "10-turned");
+
+        // The corner follows the mouse.
+        var scale = rect.Width / 120;
+        Point OnView((double X, double Y) p) => new(rect.X + (p.X - 250) * scale, rect.Y + (p.Y - 200) * scale);
+        DragMouse(window, InWindow(OnView(turned.PointAt(1, 1))), InWindow(OnView(turned.PointAt(1.5, 1.5))));
+        var larger = view.Session.Placements[0];
+        Assert.Equal(180, larger.Width, 0);
+        Assert.Equal(turned.PointAt(0, 0).X, larger.PointAt(0, 0).X, 3);
+        DragMouse(window, InWindow(OnView((larger.CentreX, larger.CentreY))), InWindow(OnView((larger.CentreX + 30, larger.CentreY + 40))));
+        var moved = view.Session.Placements[0];
+        Assert.Equal((45, larger.CentreX + 30), (moved.Angle, moved.CentreX), (a, b) => Math.Abs(a.Item1 - b.Item1) < 0.1 && Math.Abs(a.Item2 - b.Item2) < 0.5);
+        view.TurnSelected(0);
+        Assert.Equal(0, view.Session.Placements[0].Angle);
+        view.Session.Undo();
+        Assert.Equal(moved, view.Session.Placements[0]);
+    }
+
+    [AvaloniaFact]
+    public async Task Unsaved_work_is_offered_after_a_crash()
+    {
+        var library = new ImageLibrary(Path.Combine(_folder, "library"));
+        var item = library.Add("Mine", new ImagePreparer(Samples.PhotoOfSignature(600, 400)).Prepare(true));
+        library.Protect("secret");
+        var source = new FileInfo(Samples.Path("contract.pdf"));
+        var work = new Recovery.Work(source.FullName, source.Length, source.LastWriteTimeUtc,
+            [new Recovery.Item(0, 100, 300, 160, 80, 30, item.Image.Id), new Recovery.Item(1, 100, 300, 160, 80, 0, "deleted")]);
+        File.WriteAllBytes(Path.Combine(_folder, "recovery-1.json"), System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(work));
+
+        var window = new MainWindow(new ImageLibrary(Path.Combine(_folder, "library")), new RecentFiles(Path.Combine(_folder, "recent.json")), _folder);
+        window.Show();
+        await Shot(window, "11-locked");
+        var offer = window.OfferRecoveryAsync();
+        await Until(() => window.OwnedWindows.Count == 1);
+        await Shot(window.OwnedWindows[0], "12-recovery");
+        var question = (MessageDialog)window.OwnedWindows[0];
+        question.Close(0);
+        await Until(() => window.OwnedWindows.Count == 1 && window.OwnedWindows[0] != question);
+        var dialog = window.OwnedWindows[0];
+        dialog.KeyTextInput("secret");
+        dialog.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+        await offer;
+        Dispatcher.UIThread.RunJobs();
+        var session = Get<DocumentView>(window, "Document").Session!;
+        Assert.Equal(30, Assert.Single(session.Placements).Angle);
+        Assert.True(session.IsDirty);
+        Assert.Single(Directory.GetFiles(_folder, "recovery-*")); // Noted again until it is saved.
+        Assert.True(await window.SaveToAsync(Path.Combine(_folder, "saved.pdf")));
+        Assert.Empty(Directory.GetFiles(_folder, "recovery-*"));
+        window.Close();
+    }
+
+    [AvaloniaFact]
     public async Task Page_number_box_jumps_to_a_page()
     {
         var window = NewWindow(_folder);

@@ -14,18 +14,23 @@ namespace Paperwright.App;
 public partial class MainWindow : Window
 {
     private static readonly FilePickerFileType PdfType = new("PDF documents") { Patterns = ["*.pdf"], MimeTypes = ["application/pdf"] };
-    private static readonly string[] ImageExtensions = [".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp"];
+    private static readonly string[] ImageExtensions = [".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp", ".tif", ".tiff", ".heic", ".heif"];
     private static readonly FilePickerFileType ImageType = new("Images") { Patterns = [.. ImageExtensions.Select(e => "*" + e)], MimeTypes = ["image/*"] };
 
     private readonly ImageLibrary _library;
     private readonly RecentFiles _recent;
+    private readonly string? _recoveryFolder;
+    private readonly Recovery? _recovery;
     private readonly List<Bitmap> _thumbnails = [];
-    private bool _fitWidth = true, _closing, _saving;
+    private bool _fitWidth = true, _closing, _saving, _showingError;
 
     public MainWindow() : this(new ImageLibrary(ImageLibrary.DefaultFolder), new RecentFiles(RecentFiles.DefaultPath)) { } // For the XAML previewer.
 
-    public MainWindow(ImageLibrary library, RecentFiles recent)
+    /// <param name="recoveryFolder">Where to note unsaved work, or null not to.</param>
+    public MainWindow(ImageLibrary library, RecentFiles recent, string? recoveryFolder = null)
     {
+        _recoveryFolder = recoveryFolder;
+        _recovery = recoveryFolder is null ? null : new Recovery(recoveryFolder);
         _library = library;
         _recent = recent;
         InitializeComponent();
@@ -41,6 +46,10 @@ public partial class MainWindow : Window
         FitButton.Click += (_, _) => FitWidth();
         SignButton.Click += async (_, _) => await PlaceSignatureAsync();
         AddImageButton.Click += async (_, _) => await ChooseImageAsync();
+        LibraryButton.Click += (_, _) => LibraryMenu().ShowAt(LibraryButton);
+        UnlockButton.Click += async (_, _) => await UnlockAsync();
+        // Another window may have changed the library meanwhile.
+        Activated += (_, _) => { if (_library.Reload()) ShowLibrary(); };
         RecentButton.Click += (_, _) => RecentMenu().ShowAt(RecentButton);
         EveryPageButton.Click += (_, _) => RepeatOnEveryPage();
         DuplicateButton.Click += (_, _) => { Document.DuplicateSelected(); Document.Focus(); };
@@ -75,6 +84,7 @@ public partial class MainWindow : Window
             else await ImportImageAsync(path);
         });
         Closing += OnClosing;
+        Closed += (_, _) => _recovery?.Dispose();
 
         ShowLibrary();
         ShowRecent();
@@ -124,6 +134,8 @@ public partial class MainWindow : Window
         _recent.Add(session.SourcePath);
         ShowRecent();
         var previous = Document.Session;
+        session.Changed += () => _recovery?.Update(session);
+        _recovery?.Update(session); // The work on the previous document was saved or given up.
         Document.Load(session);
         previous?.Dispose();
         Scroller.Offset = default;
@@ -201,7 +213,81 @@ public partial class MainWindow : Window
         Close();
     }
 
+    /// <summary>Offers to put back unsaved work after the app stopped unexpectedly.</summary>
+    public async Task OfferRecoveryAsync()
+    {
+        if (_recoveryFolder is null || Recovery.Take(_recoveryFolder) is not { } work) return;
+        var count = work.Items.Length;
+        if (await MessageDialog.ShowAsync(this, "Restore your unsaved work?",
+            $"Paperwright stopped before {Path.GetFileName(work.Source)} was saved. It had {(count == 1 ? "1 image" : $"{count} images")} on it.", "Restore", "Discard") != 0) return;
+        await OpenDocumentAsync(work.Source);
+        if (Document.Session is not { } session || session.SourcePath != work.Source || !await UnlockAsync()) return;
+        var images = _library.Items.ToDictionary(i => i.Image.Id, i => i.Image);
+        session.Restore(work.Items.Where(i => images.ContainsKey(i.ImageId))
+            .Select(i => new Placement(Guid.NewGuid(), i.Page, i.X, i.Y, i.Width, i.Height, images[i.ImageId], i.Angle)));
+        var missing = count - session.Placements.Count;
+        if (missing > 0) StatusText.Text = $"{missing} of {count} images are no longer in the library and could not be put back.";
+    }
+
+    public async void ShowUnexpectedError(Exception error)
+    {
+        if (_showingError || !IsVisible) return;
+        _showingError = true;
+        try
+        {
+            await MessageDialog.ShowAsync(this, "Something went wrong",
+                $"{error.Message}\n\nYou can carry on, but save your work soon. Details are in {ErrorLog.Path}.");
+        }
+        catch (InvalidOperationException) { } // The window is closing.
+        finally { _showingError = false; }
+    }
+
     // ---- Library
+
+    /// <returns>True when the library can be used.</returns>
+    private async Task<bool> UnlockAsync()
+    {
+        var message = "Enter the password of your image library.";
+        while (_library.IsLocked)
+        {
+            if (await MessageDialog.AskPasswordAsync(this, "Unlock your images", message, "Unlock") is not { } password) return false;
+            if (!_library.Unlock(password)) message = "That password is not correct.";
+        }
+        ShowLibrary();
+        return true;
+    }
+
+    private async Task ProtectAsync()
+    {
+        const string title = "Protect your images";
+        var message = "Choose a password. You will enter it once each time you start Paperwright. If you forget it, the images cannot be recovered.";
+        while (true)
+        {
+            if (await MessageDialog.AskPasswordAsync(this, title, message, "Next") is not { } password) return;
+            if (password.Length == 0) { message = "The password cannot be empty. Choose a password."; continue; }
+            if (await MessageDialog.AskPasswordAsync(this, title, "Enter the same password again.", "Protect") is not { } repeated) return;
+            if (repeated != password) { message = "The two passwords were different. Choose a password."; continue; }
+            _library.Protect(password);
+            ShowLibrary();
+            StatusText.Text = "Your images are now encrypted.";
+            return;
+        }
+    }
+
+    private async Task UnprotectAsync()
+    {
+        if (!await UnlockAsync()) return;
+        if (await MessageDialog.ShowAsync(this, "Remove the password?", "Anyone who can use your Windows account will be able to copy your images.", "Remove password", "Cancel") != 0) return;
+        _library.Unprotect();
+        ShowLibrary();
+    }
+
+    private MenuFlyout LibraryMenu()
+    {
+        var protect = new MenuItem { Header = _library.IsProtected ? "Remove the password…" : "Protect with a password…" };
+        protect.Click += async (_, _) => await (_library.IsProtected ? UnprotectAsync() : ProtectAsync());
+        return new MenuFlyout { Items = { protect }, Placement = PlacementMode.BottomEdgeAlignedRight };
+    }
 
     private async Task ChooseImageAsync()
     {
@@ -229,6 +315,7 @@ public partial class MainWindow : Window
 
     private async Task ImportImageAsync(Func<byte[]> read, string name)
     {
+        if (!await UnlockAsync()) return;
         try
         {
             var preparer = await Task.Run(() => new ImagePreparer(read()));
@@ -246,6 +333,7 @@ public partial class MainWindow : Window
 
     private async Task PlaceSignatureAsync()
     {
+        if (!await UnlockAsync()) return;
         if (_library.Items is [var latest, ..]) Document.StartPlacing(latest);
         else await ChooseImageAsync();
     }
@@ -256,7 +344,8 @@ public partial class MainWindow : Window
         foreach (var thumbnail in _thumbnails) thumbnail.Dispose();
         _thumbnails.Clear();
         foreach (var item in _library.Items) LibraryPanel.Children.Add(LibraryCard(item));
-        EmptyLibrary.IsVisible = _library.Items.Count == 0;
+        LockedLibrary.IsVisible = _library.IsLocked;
+        EmptyLibrary.IsVisible = _library.Items.Count == 0 && !_library.IsLocked;
     }
 
     private Control LibraryCard(LibraryItem item)
@@ -408,7 +497,7 @@ public partial class MainWindow : Window
             : _saving ? "Saving…"
             : Document.Placing is { } placing ? $"Click the page to place “{placing.Image.Name}”. Press Esc to cancel."
             : session!.OutputPath is { } saved && !session.IsDirty ? $"Saved to {saved}"
-            : Document.Selected is not null ? "Drag to move, drag a corner to resize, use the arrow keys for small steps, or press Delete to remove it."
+            : Document.Selected is not null ? "Drag to move, a corner to resize, or the round handle to turn. Arrow keys move in small steps, Delete removes."
             : session!.SourcePath;
         UpdatePageNumber();
     }
@@ -458,7 +547,11 @@ public partial class MainWindow : Window
         duplicate.Click += (_, _) => Document.DuplicateSelected();
         var remove = new MenuItem { Header = "Remove", InputGesture = new KeyGesture(Key.Delete) };
         remove.Click += (_, _) => Document.DeleteSelected();
-        return new MenuFlyout { Items = { everyPage, duplicate, remove } };
+        var turn = new MenuItem { Header = "Turn right" };
+        turn.Click += (_, _) => Document.TurnSelected(Document.Selected!.Angle + 90);
+        var straighten = new MenuItem { Header = "Straighten", IsEnabled = Document.Selected!.Angle != 0 };
+        straighten.Click += (_, _) => Document.TurnSelected(0);
+        return new MenuFlyout { Items = { everyPage, duplicate, turn, straighten, remove } };
     }
 
     // ---- Recent files

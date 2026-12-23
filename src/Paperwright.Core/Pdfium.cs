@@ -18,7 +18,7 @@ internal static unsafe partial class Pdfium
     public const int BitmapBgrx = 3, BitmapBgra = 4;
     public const int RenderAnnotations = 0x01;
     public const int ObjectImage = 3;
-    public const int AnnotationStamp = 13;
+    public const int AnnotationLink = 2, AnnotationStamp = 13, AnnotationPopup = 16, AnnotationWidget = 20;
     public const int AnnotationPrint = 1 << 2, AnnotationReadOnly = 1 << 6, AnnotationLocked = 1 << 7;
     /// <summary>More than the size of PDFium's FPDF_FORMFILLINFO, which is all zero here apart from its version: no callbacks.</summary>
     public const int FormInfoSize = 512;
@@ -55,6 +55,10 @@ internal static unsafe partial class Pdfium
     public static partial int FPDF_DeviceToPage(nint page, int startX, int startY, int sizeX, int sizeY, int rotate,
         int deviceX, int deviceY, double* pageX, double* pageY);
 
+    [LibraryImport(Lib)]
+    public static partial int FPDF_PageToDevice(nint page, int startX, int startY, int sizeX, int sizeY, int rotate,
+        double pageX, double pageY, int* deviceX, int* deviceY);
+
     [LibraryImport(Lib)] public static partial nint FPDFBitmap_CreateEx(int width, int height, int format, void* scan0, int stride);
     [LibraryImport(Lib)] public static partial void FPDFBitmap_Destroy(nint bitmap);
     [LibraryImport(Lib)] public static partial int FPDFBitmap_FillRect(nint bitmap, int left, int top, int width, int height, CULong color);
@@ -76,6 +80,10 @@ internal static unsafe partial class Pdfium
     [LibraryImport(Lib)] public static partial int FPDFClipPath_CountPaths(nint clipPath);
 
     [LibraryImport(Lib)] public static partial nint FPDFPage_CreateAnnot(nint page, int subtype);
+    [LibraryImport(Lib)] public static partial int FPDFPage_GetAnnotCount(nint page);
+    [LibraryImport(Lib)] public static partial nint FPDFPage_GetAnnot(nint page, int index);
+    [LibraryImport(Lib)] public static partial int FPDFAnnot_GetSubtype(nint annotation);
+    [LibraryImport(Lib)] public static partial int FPDFAnnot_GetRect(nint annotation, Rect* rect);
     [LibraryImport(Lib)] public static partial int FPDFAnnot_SetRect(nint annotation, Rect* rect);
     [LibraryImport(Lib)] public static partial int FPDFAnnot_SetFlags(nint annotation, int flags);
     [LibraryImport(Lib)] public static partial int FPDFAnnot_AppendObject(nint annotation, nint pageObject);

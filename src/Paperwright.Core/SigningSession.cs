@@ -26,6 +26,9 @@ public sealed class SigningSession : IDisposable
 
     public Placement? Find(Guid id) => Placements.FirstOrDefault(p => p.Id == id);
 
+    /// <summary>Puts back what was on the pages when the app last stopped unexpectedly.</summary>
+    public void Restore(IEnumerable<Placement> placements) => Commit([.. placements.Where(p => p.Page >= 0 && p.Page < Pdf.Pages.Count)]);
+
     public void Add(Placement placement) => Commit([.. Placements, placement]);
 
     /// <summary>Repeats an image at the same place on all other pages, as one step to undo.</summary>

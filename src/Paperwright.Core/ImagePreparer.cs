@@ -16,14 +16,27 @@ public sealed class ImagePreparer
     /// <summary>True when the picture looks like dark ink on light paper, so clearing the paper is a sensible default.</summary>
     public bool LooksLikeInkOnPaper { get; }
 
-    public ImagePreparer(byte[] file)
+    public ImagePreparer(byte[] file) : this(Load(file)) { }
+
+    private ImagePreparer(SKBitmap source)
     {
-        using var bitmap = Load(file);
+        using var bitmap = source;
         _width = bitmap.Width;
         _height = bitmap.Height;
         _pixels = bitmap.Pixels;
         _paper = EstimatePaper();
         LooksLikeInkOnPaper = DetectInkOnPaper();
+    }
+
+    /// <summary>The same picture, turned a quarter clockwise.</summary>
+    public ImagePreparer Turned()
+    {
+        var result = new SKBitmap(new SKImageInfo(_height, _width, SKColorType.Bgra8888, SKAlphaType.Unpremul));
+        var pixels = new SKColor[_pixels.Length];
+        for (var y = 0; y < _height; y++)
+        for (var x = 0; x < _width; x++) pixels[x * _height + _height - 1 - y] = _pixels[y * _width + x];
+        result.Pixels = pixels;
+        return new ImagePreparer(result);
     }
 
     /// <param name="clearPaper">Make the paper transparent and keep the ink.</param>
@@ -168,14 +181,12 @@ public sealed class ImagePreparer
 
     private static SKBitmap Load(byte[] file)
     {
-        using var codec = SKCodec.Create(new SKMemoryStream(file)) ?? throw new PdfException("This is not an image Paperwright can read. Use a PNG, JPG, BMP, GIF or WebP file.");
-        var info = new SKImageInfo(codec.Info.Width, codec.Info.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
-        using var decoded = new SKBitmap(info);
-        if (codec.GetPixels(info, decoded.GetPixels()) is not (SKCodecResult.Success or SKCodecResult.IncompleteInput))
-            throw new PdfException("This image is damaged.");
+        using var codec = SKCodec.Create(new SKMemoryStream(file));
+        using var decoded = codec is null ? WindowsImages.Decode(file) : Decode(codec);
+        var info = decoded.Info;
 
         // Phone photos are often stored sideways with a note saying which way is up.
-        var origin = codec.EncodedOrigin;
+        var origin = codec?.EncodedOrigin ?? SKEncodedOrigin.TopLeft;
         var turned = origin >= SKEncodedOrigin.LeftTop;
         var scale = Math.Min(1f, (float)WorkingSize / Math.Max(info.Width, info.Height));
         int w = Math.Max(1, (int)Math.Round(info.Width * scale)), h = Math.Max(1, (int)Math.Round(info.Height * scale));
@@ -196,6 +207,14 @@ public sealed class ImagePreparer
         using var image = SKImage.FromBitmap(decoded);
         canvas.DrawImage(image, new SKRect(0, 0, w, h), new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear));
         return upright;
+    }
+
+    private static SKBitmap Decode(SKCodec codec)
+    {
+        var bitmap = new SKBitmap(new SKImageInfo(codec.Info.Width, codec.Info.Height, SKColorType.Bgra8888, SKAlphaType.Premul));
+        if (codec.GetPixels(bitmap.Info, bitmap.GetPixels()) is SKCodecResult.Success or SKCodecResult.IncompleteInput) return bitmap;
+        bitmap.Dispose();
+        throw new PdfException("This image is damaged.");
     }
 
     private static SKBitmap Resize(SKBitmap source, double scale)

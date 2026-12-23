@@ -1,10 +1,10 @@
 ; Installs for the current user, so Windows asks for no administrator rights.
-; Build: dotnet publish (see README), then: makensis -DVERSION=0.2.0 installer/Paperwright.nsi
+; Build: dotnet publish (see README), then: makensis -DVERSION=0.3.0 installer/Paperwright.nsi
 Unicode true
 !include "MUI2.nsh"
 
 !ifndef VERSION
-  !error "Pass the version, for example -DVERSION=0.2.0"
+  !error "Pass the version, for example -DVERSION=0.3.0"
 !endif
 !define KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Paperwright"
 !define CLASSES "Software\Classes"

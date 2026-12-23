@@ -102,90 +102,210 @@ public sealed unsafe class PdfFile : IDisposable
         if (placements.Count == 0) return _bytes;
         if (!MayModify) throw new PdfException("The author of this PDF does not allow changes to it.");
 
-        // Appending keeps every original byte. If the original's structure is too damaged to append to, write it out afresh.
-        foreach (var flags in (uint[])[Pdfium.SaveIncremental, Pdfium.SaveFull])
-        {
-            var asStamps = new HashSet<int>();
-            var result = Write(placements, asStamps, flags);
-            if (FindMisplaced(result, placements, asStamps) is not { } misplaced) continue;
-            if (misplaced.Count == 0) return result!;
+        var drawings = Prepare(placements, out var covered);
+        // Our own code adds only what is new. PDFium takes over for protected and damaged files, where it stores everything again:
+        // after the original bytes if a digital signature depends on them, and otherwise in place of them.
+        uint[] fallbacks = HasDigitalSignature ? [Pdfium.SaveIncremental, Pdfium.SaveFull] : [Pdfium.SaveFull, Pdfium.SaveIncremental];
+        return Try(asStamps => SignatureAppender.Append(_bytes, Pages.Count, drawings, asStamps), 20)
+            ?? Try(asStamps => Write(drawings, asStamps, fallbacks[0]), int.MaxValue)
+            ?? Try(asStamps => Write(drawings, asStamps, fallbacks[1]), int.MaxValue)
+            ?? throw new PdfException("The images could not be added without changing something else in this PDF, so nothing was saved.");
 
-            // Some pages end with a clip or scale still switched on, which would also apply to anything drawn after it.
-            // There the image goes in as a locked stamp, which those leftovers cannot reach.
-            result = Write(placements, misplaced, flags);
-            if (FindMisplaced(result, placements, misplaced) is { Count: 0 }) return result!;
+        byte[]? Try(Func<HashSet<int>, byte[]?> write, int pagesToCompare)
+        {
+            var asStamps = new HashSet<int>(covered);
+            while (true)
+            {
+                var result = write(asStamps);
+                if (result is null || FindProblems(result, drawings, asStamps, pagesToCompare) is not { } problems) return null;
+                if (problems.Count == 0) return result;
+                // Some pages end with a clip or scale still switched on, which would also apply to anything drawn after it.
+                // There the image goes in as a locked stamp, which such leftovers cannot reach.
+                var before = asStamps.Count;
+                asStamps.UnionWith(problems);
+                if (asStamps.Count == before) return null;
+            }
         }
-        throw new PdfException("The signed PDF could not be written.");
     }
 
-    /// <summary>Reopens a result and returns the pages where an image is not where it should be, or null if it cannot be read.</summary>
-    private HashSet<int>? FindMisplaced(byte[]? bytes, IReadOnlyList<Placement> placements, HashSet<int> asStamps)
+    /// <summary>Works out where each image goes in PDF space, which handles rotated and cropped pages.</summary>
+    /// <param name="covered">Pages where a form field or note would hide part of an image, unless the image is a stamp above it.</param>
+    private SortedDictionary<int, List<Drawing>> Prepare(IReadOnlyList<Placement> placements, out HashSet<int> covered)
     {
-        if (bytes is null) return null;
+        var drawings = new SortedDictionary<int, List<Drawing>>();
+        covered = [];
+        lock (Pdfium.Gate)
+        {
+            foreach (var group in placements.GroupBy(p => p.Page))
+            {
+                var page = Pdfium.FPDF_LoadPage(_document, group.Key);
+                if (page == 0) throw new PdfException($"Page {group.Key + 1} is damaged and cannot be changed.");
+                try
+                {
+                    var items = drawings[group.Key] = [.. group.Select(p => ToDrawing(page, Pages[group.Key], p))];
+                    if (HasOverlap(page, items)) covered.Add(group.Key);
+                }
+                finally { Pdfium.FPDF_ClosePage(page); }
+            }
+        }
+        return drawings;
+    }
+
+    private static Drawing ToDrawing(nint page, PageSize size, Placement p)
+    {
+        (double X, double Y) Corner(double across, double down)
+        {
+            var (x, y) = p.PointAt(across, down);
+            return ToPdf(page, size, x, y);
+        }
+        var origin = Corner(0, 1);
+        var right = Corner(1, 1);
+        var top = Corner(0, 0);
+        var far = Corner(1, 0);
+        double[] xs = [origin.X, right.X, top.X, far.X], ys = [origin.Y, right.Y, top.Y, far.Y];
+        return new Drawing(p.Image, right.X - origin.X, right.Y - origin.Y, top.X - origin.X, top.Y - origin.Y, origin.X, origin.Y,
+            new Pdfium.Rect { Left = (float)xs.Min(), Bottom = (float)ys.Min(), Right = (float)xs.Max(), Top = (float)ys.Max() });
+    }
+
+    private static bool HasOverlap(nint page, List<Drawing> items)
+    {
+        for (var i = Pdfium.FPDFPage_GetAnnotCount(page) - 1; i >= 0; i--)
+        {
+            var annotation = Pdfium.FPDFPage_GetAnnot(page, i);
+            if (annotation == 0) continue;
+            Pdfium.Rect found = default;
+            var counts = Pdfium.FPDFAnnot_GetSubtype(annotation) is not (Pdfium.AnnotationLink or Pdfium.AnnotationPopup)
+                && Pdfium.FPDFAnnot_GetRect(annotation, &found) != 0;
+            Pdfium.FPDFPage_CloseAnnot(annotation);
+            var area = found;
+            if (counts && items.Any(d => d.Bounds.Left < Math.Max(area.Left, area.Right) && d.Bounds.Right > Math.Min(area.Left, area.Right)
+                && d.Bounds.Bottom < Math.Max(area.Bottom, area.Top) && d.Bounds.Top > Math.Min(area.Bottom, area.Top))) return true;
+        }
+        return false;
+    }
+
+    /// <summary>Reopens a result and returns the pages where an image is not where it should be or something else changed.</summary>
+    /// <returns>Null if the result cannot be read.</returns>
+    private HashSet<int>? FindProblems(byte[] bytes, SortedDictionary<int, List<Drawing>> drawings, HashSet<int> asStamps, int pagesToCompare)
+    {
         try
         {
             using var check = new PdfFile(bytes, _password);
             if (!check.Pages.SequenceEqual(Pages)) return null;
-            var misplaced = new HashSet<int>();
-            lock (Pdfium.Gate)
+            var problems = new HashSet<int>();
+            foreach (var (number, expected) in drawings)
             {
-                foreach (var group in placements.GroupBy(p => p.Page))
+                lock (Pdfium.Gate)
                 {
-                    if (asStamps.Contains(group.Key)) continue;
-                    var page = Pdfium.FPDF_LoadPage(check._document, group.Key);
+                    var page = Pdfium.FPDF_LoadPage(check._document, number);
                     if (page == 0) return null;
-                    var expected = group.ToList();
-                    var first = Pdfium.FPDFPage_CountObjects(page) - expected.Count; // Added images are the last objects.
+                    var stamps = asStamps.Contains(number);
+                    // What was added comes last.
+                    var first = (stamps ? Pdfium.FPDFPage_GetAnnotCount(page) : Pdfium.FPDFPage_CountObjects(page)) - expected.Count;
                     for (var i = 0; i < expected.Count; i++)
-                        if (first < 0 || !IsDrawnAt(page, Pdfium.FPDFPage_GetObject(page, first + i), Pages[group.Key], expected[i]))
-                            misplaced.Add(group.Key);
+                        if (first < 0 || !(stamps ? IsStampAt(page, first + i, expected[i]) : IsDrawnAt(page, first + i, expected[i])))
+                            problems.Add(number);
                     Pdfium.FPDF_ClosePage(page);
                 }
             }
-            return misplaced;
+            // Drawing every page of a long document takes too long, so compare some that are spread over it.
+            var pages = drawings.Keys.ToList();
+            var step = Math.Max(1, (double)pages.Count / pagesToCompare);
+            for (double i = 0; i < pages.Count; i += step)
+                if (LooksDifferent(check, pages[(int)i], drawings[pages[(int)i]])) problems.Add(pages[(int)i]);
+            return problems;
         }
         catch (Exception e) when (e is PdfException or PdfPasswordException) { return null; }
     }
 
-    private static bool IsDrawnAt(nint page, nint image, PageSize size, Placement placement)
+    private static bool IsDrawnAt(nint page, int index, Drawing expected)
+    {
+        var image = Pdfium.FPDFPage_GetObject(page, index);
+        Pdfium.Rect found;
+        return Pdfium.FPDFPageObj_GetType(image) == Pdfium.ObjectImage
+            && Pdfium.FPDFClipPath_CountPaths(Pdfium.FPDFPageObj_GetClipPath(image)) <= 0
+            && Pdfium.FPDFPageObj_GetBounds(image, &found.Left, &found.Bottom, &found.Right, &found.Top) != 0
+            && Matches(found, expected.Bounds);
+    }
+
+    private static bool IsStampAt(nint page, int index, Drawing expected)
+    {
+        var annotation = Pdfium.FPDFPage_GetAnnot(page, index);
+        if (annotation == 0) return false;
+        Pdfium.Rect found;
+        var result = Pdfium.FPDFAnnot_GetSubtype(annotation) is Pdfium.AnnotationStamp or Pdfium.AnnotationWidget
+            && Pdfium.FPDFAnnot_GetRect(annotation, &found) != 0 && Matches(found, expected.Bounds);
+        Pdfium.FPDFPage_CloseAnnot(annotation);
+        return result;
+    }
+
+    private static bool Matches(Pdfium.Rect a, Pdfium.Rect b)
     {
         const double tolerance = 0.1;
-        float left, bottom, right, top;
-        if (Pdfium.FPDFPageObj_GetType(image) != Pdfium.ObjectImage) return false;
-        if (Pdfium.FPDFClipPath_CountPaths(Pdfium.FPDFPageObj_GetClipPath(image)) > 0) return false;
-        if (Pdfium.FPDFPageObj_GetBounds(image, &left, &bottom, &right, &top) == 0) return false;
-        var expected = PdfBounds(page, size, placement);
-        return Math.Abs(left - expected.Left) < tolerance && Math.Abs(right - expected.Right) < tolerance
-            && Math.Abs(bottom - expected.Bottom) < tolerance && Math.Abs(top - expected.Top) < tolerance;
+        return Math.Abs(a.Left - b.Left) < tolerance && Math.Abs(a.Right - b.Right) < tolerance
+            && Math.Abs(a.Bottom - b.Bottom) < tolerance && Math.Abs(a.Top - b.Top) < tolerance;
     }
 
-    private static Pdfium.Rect PdfBounds(nint page, PageSize size, Placement p)
+    /// <summary>Draws a page of both files and compares everything around the added images.</summary>
+    private bool LooksDifferent(PdfFile other, int page, List<Drawing> added)
     {
-        var a = ToPdf(page, size, p.X, p.Y);
-        var b = ToPdf(page, size, p.X + p.Width, p.Y + p.Height);
-        return new Pdfium.Rect
+        const int longestSide = 900, visible = 48, allowed = 3;
+        var size = Pages[page];
+        var scale = longestSide / Math.Max(size.Width, size.Height);
+        int width = Math.Max(1, (int)(size.Width * scale)), height = Math.Max(1, (int)(size.Height * scale));
+        byte[] before = Draw(this), after = Draw(other);
+
+        // Blank the places of the images in both.
+        lock (Pdfium.Gate)
         {
-            Left = (float)Math.Min(a.X, b.X), Right = (float)Math.Max(a.X, b.X),
-            Bottom = (float)Math.Min(a.Y, b.Y), Top = (float)Math.Max(a.Y, b.Y),
-        };
+            var handle = Pdfium.FPDF_LoadPage(_document, page);
+            foreach (var (left, top, right, bottom) in added.Select(d => OnScreen(handle, d.Bounds)))
+                for (var y = Math.Max(0, top - 2); y < Math.Min(height, bottom + 2); y++)
+                {
+                    int start = Math.Clamp(left - 2, 0, width), end = Math.Clamp(right + 2, start, width);
+                    before.AsSpan((y * width + start) * 4, (end - start) * 4).Clear();
+                    after.AsSpan((y * width + start) * 4, (end - start) * 4).Clear();
+                }
+            Pdfium.FPDF_ClosePage(handle);
+        }
+        var different = 0;
+        for (var i = 0; i < before.Length; i += 4)
+            if (Math.Abs(before[i] - after[i]) > visible || Math.Abs(before[i + 1] - after[i + 1]) > visible || Math.Abs(before[i + 2] - after[i + 2]) > visible)
+                if (++different > allowed) return true;
+        return false;
+
+        byte[] Draw(PdfFile file)
+        {
+            var pixels = new byte[width * height * 4];
+            fixed (byte* data = pixels) file.Render(page, (nint)data, width, height, width * 4);
+            return pixels;
+        }
+
+        (int Left, int Top, int Right, int Bottom) OnScreen(nint handle, Pdfium.Rect r)
+        {
+            int x1, y1, x2, y2;
+            Pdfium.FPDF_PageToDevice(handle, 0, 0, width, height, 0, r.Left, r.Bottom, &x1, &y1);
+            Pdfium.FPDF_PageToDevice(handle, 0, 0, width, height, 0, r.Right, r.Top, &x2, &y2);
+            return (Math.Min(x1, x2), Math.Min(y1, y2), Math.Max(x1, x2), Math.Max(y1, y2));
+        }
     }
 
-    private byte[]? Write(IReadOnlyList<Placement> placements, HashSet<int> asStamps, uint flags)
+    private byte[]? Write(SortedDictionary<int, List<Drawing>> drawings, HashSet<int> asStamps, uint flags)
     {
         // Work on a second copy so the open document stays as it was.
         using var copy = new PdfFile(_bytes, _password);
         lock (Pdfium.Gate)
         {
-            foreach (var group in placements.GroupBy(p => p.Page))
+            foreach (var (number, items) in drawings)
             {
-                var page = Pdfium.FPDF_LoadPage(copy._document, group.Key);
-                if (page == 0) throw new PdfException($"Page {group.Key + 1} is damaged and cannot be changed.");
+                var page = Pdfium.FPDF_LoadPage(copy._document, number);
+                if (page == 0) throw new PdfException($"Page {number + 1} is damaged and cannot be changed.");
                 try
                 {
-                    var asStamp = asStamps.Contains(group.Key);
-                    foreach (var placement in group) Insert(copy._document, page, Pages[group.Key], placement, asStamp);
+                    var asStamp = asStamps.Contains(number);
+                    foreach (var item in items) Insert(copy._document, page, item, asStamp);
                     if (!asStamp && Pdfium.FPDFPage_GenerateContent(page) == 0)
-                        throw new PdfException($"The image could not be added to page {group.Key + 1}.");
+                        throw new PdfException($"The image could not be added to page {number + 1}.");
                 }
                 finally { Pdfium.FPDF_ClosePage(page); }
             }
@@ -194,14 +314,9 @@ public sealed unsafe class PdfFile : IDisposable
         }
     }
 
-    private static void Insert(nint document, nint page, PageSize size, Placement placement, bool asStamp)
+    private static void Insert(nint document, nint page, Drawing item, bool asStamp)
     {
-        // Map three corners of the image from what the reader sees to PDF space, which handles rotated and cropped pages.
-        var origin = ToPdf(page, size, placement.X, placement.Y + placement.Height);
-        var right = ToPdf(page, size, placement.X + placement.Width, placement.Y + placement.Height);
-        var top = ToPdf(page, size, placement.X, placement.Y);
-
-        var (pixels, width, height) = placement.Image.DecodeBgra();
+        var (pixels, width, height) = item.Image.DecodeBgra();
         var image = Pdfium.FPDFPageObj_NewImageObj(document);
         var inserted = false;
         try
@@ -214,11 +329,11 @@ public sealed unsafe class PdfFile : IDisposable
                 Pdfium.FPDFBitmap_Destroy(bitmap);
                 if (!ok) throw new PdfException("The image could not be added to the PDF.");
             }
-            Pdfium.FPDFImageObj_SetMatrix(image, right.X - origin.X, right.Y - origin.Y, top.X - origin.X, top.Y - origin.Y, origin.X, origin.Y);
+            Pdfium.FPDFImageObj_SetMatrix(image, item.A, item.B, item.C, item.D, item.E, item.F);
             if (asStamp)
             {
                 var annotation = Pdfium.FPDFPage_CreateAnnot(page, Pdfium.AnnotationStamp);
-                var bounds = PdfBounds(page, size, placement);
+                var bounds = item.Bounds;
                 inserted = Pdfium.FPDFAnnot_SetRect(annotation, &bounds) != 0 && Pdfium.FPDFAnnot_AppendObject(annotation, image) != 0;
                 Pdfium.FPDFAnnot_SetFlags(annotation, Pdfium.AnnotationPrint | Pdfium.AnnotationReadOnly | Pdfium.AnnotationLocked);
                 Pdfium.FPDFPage_CloseAnnot(annotation);

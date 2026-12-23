@@ -45,7 +45,12 @@
             <Path Classes="icon" Data="{StaticResource IconSign}" /><TextBlock Text="Place signature" VerticalAlignment="Center" />
           </StackPanel>
         </Button>
-        <TextBlock DockPanel.Dock="Top" Text="My images" FontWeight="SemiBold" Margin="0,20,0,8" />
+        <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="0,14,0,2">
+          <TextBlock Text="My images" FontWeight="SemiBold" VerticalAlignment="Center" />
+          <Button x:Name="LibraryButton" Grid.Column="1" Classes="tool" Height="28" MinWidth="32" Padding="6,0" ToolTip.Tip="Library options" AutomationProperties.Name="Library options">
+            <Path Classes="icon" Data="{StaticResource IconMore}" StrokeThickness="2.6" />
+          </Button>
+        </Grid>
         <StackPanel x:Name="SelectionPanel" DockPanel.Dock="Bottom" Spacing="8" Margin="0,14,0,0" IsVisible="False">
           <TextBlock Text="Selected image" FontWeight="SemiBold" />
           <Button x:Name="EveryPageButton" Classes="plain" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
@@ -59,6 +64,10 @@
         <Panel>
           <TextBlock x:Name="EmptyLibrary" TextWrapping="Wrap" Foreground="{StaticResource Muted}" LineHeight="20"
                      Text="Add a photo or scan of your signature once. It stays here, ready for every document." />
+          <StackPanel x:Name="LockedLibrary" Spacing="12" IsVisible="False">
+            <TextBlock TextWrapping="Wrap" Foreground="{StaticResource Muted}" LineHeight="20" Text="Your images are protected with a password." />
+            <Button x:Name="UnlockButton" Classes="plain" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center">Unlock…</Button>
+          </StackPanel>
           <ScrollViewer><StackPanel x:Name="LibraryPanel" Spacing="10" /></ScrollViewer>
         </Panel>
       </DockPanel>

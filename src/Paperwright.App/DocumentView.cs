@@ -14,7 +14,7 @@ namespace Paperwright.App;
 /// <remarks>Sits inside a ScrollViewer. Only pages near the visible area are drawn.</remarks>
 public sealed class DocumentView : Control
 {
-    private const double Gap = 20, Margins = 28, HandleSize = 10, HandleReach = 11;
+    private const double Gap = 20, Margins = 28, HandleSize = 10, HandleReach = 11, TurnHandleDistance = 26;
     private const double PointsToPixels = 96.0 / 72.0;
     private const double MaxPagePixels = 16_000_000;
     public const double MinZoom = 0.1, MaxZoom = 5;
@@ -25,7 +25,8 @@ public sealed class DocumentView : Control
     private static readonly Pen HoverPen = new(Accent, 1, new DashStyle([4, 3], 0));
 
     private sealed record RenderedPage(Bitmap Bitmap, int PixelWidth);
-    private sealed record Drag(Placement Start, Point From, bool Resize, bool Left, bool Top);
+    private enum DragKind { Move, Resize, Turn }
+    private sealed record Drag(DragKind Kind, Placement Start, Point From, bool Left = false, bool Top = false);
 
     private readonly Dictionary<int, RenderedPage> _rendered = [];
     private readonly HashSet<int> _rendering = [];
@@ -126,6 +127,7 @@ public sealed class DocumentView : Control
         return new Rect(Math.Round((Width - width) / 2), Math.Round(_tops[page]), width, size.Height * Scale);
     }
 
+    /// <summary>Where the image is before turning.</summary>
     public Rect ToView(Placement p)
     {
         var page = PageRect(p.Page);
@@ -169,8 +171,9 @@ public sealed class DocumentView : Control
             var shown = _dragged?.Id == placement.Id ? _dragged : placement;
             if (shown.Page < first || shown.Page > last) continue;
             var rect = ToView(shown);
+            using var turned = context.PushTransform(Turn(rect.Center, shown.Angle));
             DrawStamp(context, shown.Image, rect);
-            if (placement.Id == _selected) DrawSelection(context, rect);
+            if (placement.Id == _selected) DrawSelection(context, rect, TurnHandle(shown));
             else if (placement.Id == _hovered) context.DrawRectangle(HoverPen, rect.Inflate(3));
         }
 
@@ -190,12 +193,28 @@ public sealed class DocumentView : Control
             context.DrawImage(bitmap, rect);
     }
 
-    private static void DrawSelection(DrawingContext context, Rect rect)
+    private static void DrawSelection(DrawingContext context, Rect rect, Point turnHandle)
     {
+        context.DrawLine(SelectionPen, rect.Center.WithY(turnHandle.Y < rect.Y ? rect.Top : rect.Bottom), turnHandle);
+        context.DrawEllipse(Brushes.White, SelectionPen, turnHandle, HandleSize / 2, HandleSize / 2);
         context.DrawRectangle(SelectionPen, rect);
         foreach (var corner in Corners(rect))
             context.DrawRectangle(Brushes.White, SelectionPen, new Rect(corner.X - HandleSize / 2, corner.Y - HandleSize / 2, HandleSize, HandleSize), 2, 2);
     }
+
+    /// <summary>The round handle, placed as if the image were not turned. It moves below the image near the top of the document.</summary>
+    private Point TurnHandle(Placement p)
+    {
+        var rect = ToView(p);
+        var above = new Point(rect.Center.X, rect.Top - TurnHandleDistance);
+        return above.Transform(Turn(rect.Center, p.Angle)).Y >= HandleSize ? above : above.WithY(rect.Bottom + TurnHandleDistance);
+    }
+
+    private static Matrix Turn(Point centre, double angle) =>
+        Matrix.CreateTranslation(-centre.X, -centre.Y) * Matrix.CreateRotation(angle * Math.PI / 180) * Matrix.CreateTranslation(centre.X, centre.Y);
+
+    /// <summary>Moves a point to where it would be if the image, and everything around it, were not turned.</summary>
+    private Point Unturned(Placement p, Point point) => point.Transform(Turn(ToView(p).Center, -p.Angle));
 
     private static Point[] Corners(Rect r) => [r.TopLeft, r.TopRight, r.BottomLeft, r.BottomRight];
 
@@ -228,6 +247,7 @@ public sealed class DocumentView : Control
             });
         }
         catch (ObjectDisposedException) { } // The document was closed meanwhile.
+        catch (PdfException) { } // Not enough memory for this page. It stays blank.
 
         if (Session != session)
         {
@@ -272,17 +292,21 @@ public sealed class DocumentView : Control
         return Placement.Centred(item.Image, page, Session.Pdf.Pages[page], at.X, at.Y, item.PlacedWidth);
     }
 
-    private Placement? HitPlacement(Point point) => Session?.Placements.LastOrDefault(p => ToView(p).Inflate(3).Contains(point));
+    private Placement? HitPlacement(Point point) => Session?.Placements.LastOrDefault(p => ToView(p).Inflate(3).Contains(Unturned(p, point)));
 
     private (bool Left, bool Top)? HitHandle(Point point)
     {
         if (Selected is not { } selected) return null;
+        point = Unturned(selected, point);
         var corners = Corners(ToView(selected));
         for (var i = 3; i >= 0; i--)
             if (Math.Abs(corners[i].X - point.X) <= HandleReach && Math.Abs(corners[i].Y - point.Y) <= HandleReach)
                 return (i % 2 == 0, i < 2);
         return null;
     }
+
+    private bool HitTurnHandle(Point point) =>
+        Selected is { } selected && Unturned(selected, point) - TurnHandle(selected) is var away && Math.Sqrt(away.X * away.X + away.Y * away.Y) <= HandleReach;
 
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
@@ -310,13 +334,13 @@ public sealed class DocumentView : Control
             return;
         }
 
-        if (HitHandle(point) is { } handle)
-            _drag = new Drag(Selected!, point, true, handle.Left, handle.Top);
+        if (HitHandle(point) is { } handle) _drag = new Drag(DragKind.Resize, Selected!, point, handle.Left, handle.Top);
+        else if (HitTurnHandle(point)) _drag = new Drag(DragKind.Turn, Selected!, point);
         else
         {
             var hit = HitPlacement(point);
             _selected = hit?.Id;
-            if (hit is not null) _drag = new Drag(hit, point, false, false, false);
+            if (hit is not null) _drag = new Drag(DragKind.Move, hit, point);
         }
         if (_drag is not null) e.Pointer.Capture(this);
         InvalidateVisual();
@@ -333,14 +357,20 @@ public sealed class DocumentView : Control
 
         if (_drag is { } drag)
         {
-            _dragged = drag.Resize ? Resized(drag, point) : Moved(drag, point);
+            _dragged = drag.Kind switch
+            {
+                DragKind.Resize => Resized(drag, point),
+                DragKind.Turn => Turned(drag, point, e.KeyModifiers.HasFlag(KeyModifiers.Shift)),
+                _ => Moved(drag, point),
+            };
             InvalidateVisual();
             return;
         }
 
         var hovered = HitPlacement(point)?.Id;
         Cursor = HitHandle(point) is { } handle
-            ? new Cursor(handle.Left == handle.Top ? StandardCursorType.TopLeftCorner : StandardCursorType.TopRightCorner)
+            ? new Cursor((handle.Left == handle.Top) == (Selected!.Angle % 180 is < 45 or > 135) ? StandardCursorType.TopLeftCorner : StandardCursorType.TopRightCorner)
+            : HitTurnHandle(point) ? new Cursor(StandardCursorType.Hand)
             : hovered is not null ? new Cursor(StandardCursorType.SizeAll) : Cursor.Default;
         if (hovered == _hovered) return;
         _hovered = hovered;
@@ -350,9 +380,20 @@ public sealed class DocumentView : Control
     private Placement Resized(Drag drag, Point point)
     {
         var start = ToView(drag.Start);
-        var corner = Corners(start)[(drag.Left ? 0 : 1) + (drag.Top ? 0 : 2)];
+        var corner = Corners(start)[(drag.Left ? 0 : 1) + (drag.Top ? 0 : 2)].Transform(Turn(start.Center, drag.Start.Angle));
         var at = ToPage(corner + (point - drag.From), drag.Start.Page);
         return drag.Start.DragCorner(drag.Left, drag.Top, at.X, at.Y, Session!.Pdf.Pages[drag.Start.Page]);
+    }
+
+    private Placement Turned(Drag drag, Point point, bool inSteps)
+    {
+        var centre = ToView(drag.Start).Center;
+        double Direction(Point p) => Math.Atan2(p.Y - centre.Y, p.X - centre.X) * 180 / Math.PI;
+        var angle = drag.Start.Angle + Direction(point) - Direction(drag.From);
+        const double step = 15, pull = 2;
+        var straight = Math.Round(angle / 90) * 90;
+        angle = inSteps ? Math.Round(angle / step) * step : Math.Abs(angle - straight) < pull ? straight : angle;
+        return drag.Start.Turned(angle, Session!.Pdf.Pages[drag.Start.Page]);
     }
 
     private Placement Moved(Drag drag, Point point)
@@ -362,8 +403,7 @@ public sealed class DocumentView : Control
         var page = PageAt(target.Center.Y);
         var at = ToPage(target.Position, page);
         var size = Session!.Pdf.Pages[page];
-        return Placement.Centred(drag.Start.Image, page, size, at.X + drag.Start.Width / 2, at.Y + drag.Start.Height / 2, drag.Start.Width)
-            with { Id = drag.Start.Id };
+        return (drag.Start with { Page = page, X = at.X, Y = at.Y }).KeepInside(size);
     }
 
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
@@ -388,7 +428,7 @@ public sealed class DocumentView : Control
         if (keep && drag is not null && dragged is not null)
         {
             Session!.Replace(dragged);
-            if (drag.Resize) ImageUsed?.Invoke(dragged.Image, dragged.Width);
+            if (drag.Kind == DragKind.Resize) ImageUsed?.Invoke(dragged.Image, dragged.Width);
         }
         InvalidateVisual();
     }
@@ -415,6 +455,11 @@ public sealed class DocumentView : Control
         var copy = (selected with { Id = Guid.NewGuid(), X = selected.X + offset, Y = selected.Y + offset }).KeepInside(Session!.Pdf.Pages[selected.Page]);
         _selected = copy.Id;
         Session.Add(copy);
+    }
+
+    public void TurnSelected(double angle)
+    {
+        if (Selected is { } selected && _drag is null) Session!.Replace(selected.Turned(angle, Session.Pdf.Pages[selected.Page]));
     }
 
     public int RepeatSelectedOnEveryPage() => Selected is { } selected && _drag is null ? Session!.RepeatOnEveryPage(selected) : 0;

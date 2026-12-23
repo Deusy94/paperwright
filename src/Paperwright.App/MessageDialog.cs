@@ -48,7 +48,10 @@ public sealed class MessageDialog : Window
         await new MessageDialog(title, message, buttons.Length == 0 ? ["OK"] : buttons, null).ShowDialog<int?>(owner) ?? -1;
 
     public static Task<string?> AskPasswordAsync(Window owner, string file, string message) =>
-        AskAsync(owner, file, message, new TextBox { PasswordChar = '•' }, "Open");
+        AskPasswordAsync(owner, file, message, "Open");
+
+    public static Task<string?> AskPasswordAsync(Window owner, string title, string message, string confirm) =>
+        AskAsync(owner, title, message, new TextBox { PasswordChar = '•' }, confirm);
 
     public static async Task<string?> AskTextAsync(Window owner, string title, string label, string value)
     {

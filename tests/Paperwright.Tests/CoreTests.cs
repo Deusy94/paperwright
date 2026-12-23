@@ -68,6 +68,134 @@ public sealed class CoreTests : IDisposable
     }
 
     [Fact]
+    public void Two_windows_do_not_lose_each_others_images()
+    {
+        var prepared = new ImagePreparer(Samples.PhotoOfSignature(600, 400)).Prepare(true);
+        var one = new ImageLibrary(_folder);
+        var first = one.Add("First", prepared);
+        var two = new ImageLibrary(_folder);
+        two.Add("Second", prepared);
+        one.Used(first.Image.Id, 150);
+        Assert.Equal(["First", "Second"], new ImageLibrary(_folder).Items.Select(i => i.Image.Name));
+        Assert.True(two.Reload());
+        Assert.Equal(150, two.Items[0].PlacedWidth);
+        Assert.False(two.Reload());
+
+        Parallel.For(0, 12, i => new ImageLibrary(_folder).Add("Image " + i, prepared));
+        Assert.Equal(14, new ImageLibrary(_folder).Items.Count);
+    }
+
+    [Fact]
+    public void Image_missing_from_the_list_is_brought_back()
+    {
+        var library = new ImageLibrary(_folder);
+        var item = library.Add("Mine", new ImagePreparer(Samples.PhotoOfSignature(600, 400)).Prepare(true));
+        File.WriteAllText(Path.Combine(_folder, "library.json"), "[]");
+        var found = Assert.Single(new ImageLibrary(_folder).Items).Image;
+        Assert.Equal((item.Image.Id, item.Image.PixelWidth, item.Image.PixelHeight), (found.Id, found.PixelWidth, found.PixelHeight));
+    }
+
+    [Fact]
+    public void Password_encrypts_the_images()
+    {
+        var prepared = new ImagePreparer(Samples.PhotoOfSignature(600, 400)).Prepare(true);
+        var library = new ImageLibrary(_folder);
+        var item = library.Add("Mine", prepared);
+        var other = new ImageLibrary(_folder);
+        library.Protect("segreto è");
+        library.Add("Second", prepared);
+        Assert.Empty(Directory.GetFiles(_folder, "*.png"));
+        Assert.All(Directory.GetFiles(_folder, "*.bin"), f => Assert.Equal(-1, File.ReadAllBytes(f).AsSpan().IndexOf("PNG"u8)));
+
+        Assert.True(other.Reload());
+        Assert.True(other.IsLocked);
+        Assert.Empty(other.Items);
+        other.Used(item.Image.Id, 99); // A locked window must not empty the list.
+        Assert.Throws<PdfException>(() => other.Add("No", prepared));
+        Assert.False(other.Unlock("wrong"));
+        Assert.True(other.Unlock("segreto è"));
+        Assert.Equal(["Second", "Mine"], other.Items.Select(i => i.Image.Name));
+        Assert.Equal(prepared.Png, other.Items[1].Image.Png);
+
+        other.Unprotect();
+        var plain = new ImageLibrary(_folder);
+        Assert.False(plain.IsProtected);
+        Assert.Equal(2, plain.Items.Count);
+        Assert.Empty(Directory.GetFiles(_folder, "*.bin"));
+    }
+
+    [Fact]
+    public void Unsaved_work_is_noted_until_it_is_saved()
+    {
+        using var session = new SigningSession(Samples.Path("contract.pdf"));
+        var recovery = new Recovery(_folder);
+        session.Changed += () => recovery.Update(session);
+        session.Add(new Placement(Guid.NewGuid(), 1, 100, 300, 160, 80, Samples.Quarters(), 30));
+        Assert.Null(Recovery.Take(_folder)); // Its window is still running.
+        Assert.Single(Directory.GetFiles(_folder));
+        session.Undo();
+        Assert.Empty(Directory.GetFiles(_folder));
+
+        // What a stopped window leaves behind.
+        var source = new FileInfo(session.SourcePath);
+        var work = new Recovery.Work(session.SourcePath, source.Length, source.LastWriteTimeUtc, [new Recovery.Item(1, 100, 300, 160, 80, 30, "quarters")]);
+        void Leave(Recovery.Work left) => File.WriteAllBytes(Path.Combine(_folder, $"recovery-{Guid.NewGuid():N}.json"), System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(left));
+        Leave(work);
+        Assert.Equal(30, Recovery.Take(_folder)!.Items[0].Angle);
+        Leave(work with { Length = 1 }); // The PDF has changed since.
+        Assert.Null(Recovery.Take(_folder));
+        Assert.Empty(Directory.GetFiles(_folder));
+    }
+
+    [Fact]
+    public void Turning_the_photo_moves_the_top_to_the_right()
+    {
+        using var bitmap = new SKBitmap(60, 40);
+        bitmap.Erase(SKColors.White);
+        for (var x = 0; x < 60; x++) bitmap.SetPixel(x, 0, SKColors.Red);
+        var turned = new ImagePreparer(Samples.Encode(bitmap, SKEncodedImageFormat.Png)).Turned().Prepare(false);
+        using var result = SKBitmap.Decode(turned.Png);
+        Assert.Equal((40, 60), (result.Width, result.Height));
+        Assert.Equal((SKColors.Red, SKColors.White), (result.GetPixel(39, 30), result.GetPixel(0, 30)));
+    }
+
+    [Theory]
+    [InlineData(30), InlineData(90), InlineData(200)]
+    public void Turned_image_keeps_its_corner_and_stays_on_the_page(double angle)
+    {
+        var size = new PageSize(400, 600);
+        var start = new Placement(Guid.NewGuid(), 0, 150, 250, 100, 50, Samples.Quarters(), angle);
+        foreach (var (left, top) in ((bool, bool)[])[(false, false), (true, false), (false, true), (true, true)])
+        foreach (var (x, y) in ((double, double)[])[(170, 230), (-500, -500), (5000, 5000), (300, 300)])
+        {
+            var p = start.DragCorner(left, top, x, y, size);
+            var (wantedX, wantedY) = start.PointAt(left ? 1 : 0, top ? 1 : 0);
+            var (keptX, keptY) = p.PointAt(left ? 1 : 0, top ? 1 : 0);
+            Assert.True(Math.Abs(wantedX - keptX) < 1e-6 && Math.Abs(wantedY - keptY) < 1e-6);
+            Assert.Equal(2, p.Width / p.Height, 6);
+            Assert.True(p.CentreX - p.OuterWidth / 2 >= -1e-6 && p.CentreX + p.OuterWidth / 2 <= 400 + 1e-6);
+            Assert.True(p.CentreY - p.OuterHeight / 2 >= -1e-6 && p.CentreY + p.OuterHeight / 2 <= 600 + 1e-6);
+        }
+        var edge = (start with { X = 390, Y = -40 }).KeepInside(size);
+        Assert.Equal(400, edge.CentreX + edge.OuterWidth / 2, 6);
+        Assert.Equal(0, edge.CentreY - edge.OuterHeight / 2, 6);
+    }
+
+    [Fact]
+    public void Tiff_is_read_with_the_decoder_in_Windows()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "Needs Windows.");
+        // 2 x 1 pixels, uncompressed RGB: red, blue.
+        byte[] tiff = [0x49, 0x49, 42, 0, 14, 0, 0, 0, 255, 0, 0, 0, 0, 255, 8, 0,
+            .. Tag(256, 3, 1, 2), .. Tag(257, 3, 1, 1), .. Tag(258, 3, 1, 8), .. Tag(259, 3, 1, 1), .. Tag(262, 3, 1, 2), .. Tag(273, 4, 1, 8), .. Tag(277, 3, 1, 3), .. Tag(279, 4, 1, 6), 0, 0, 0, 0];
+        using var result = SKBitmap.Decode(new ImagePreparer(tiff).Prepare(false).Png);
+        Assert.Equal((SKColors.Red, SKColors.Blue), (result.GetPixel(0, 0), result.GetPixel(1, 0)));
+
+        static byte[] Tag(ushort id, ushort type, uint count, uint value) =>
+            [(byte)id, (byte)(id >> 8), (byte)type, 0, (byte)count, 0, 0, 0, (byte)value, (byte)(value >> 8), 0, 0];
+    }
+
+    [Fact]
     public void Damaged_library_list_does_not_stop_the_app()
     {
         File.WriteAllText(Path.Combine(_folder, "library.json"), "{oops");

@@ -8,7 +8,10 @@
         <TextBlock x:Name="Problem" TextWrapping="Wrap" VerticalAlignment="Center" TextAlignment="Center" IsVisible="False" />
       </Panel>
     </Border>
-    <CheckBox x:Name="ClearPaper" Content="Remove the paper background" />
+    <Grid ColumnDefinitions="*,Auto">
+      <CheckBox x:Name="ClearPaper" Content="Remove the paper background" />
+      <Button x:Name="TurnButton" Grid.Column="1" Classes="plain" ToolTip.Tip="Turn the picture a quarter to the right">Turn</Button>
+    </Grid>
     <Grid x:Name="StrengthRow" ColumnDefinitions="Auto,*,Auto" Margin="28,-6,0,0">
       <TextBlock Text="Keep faint lines" VerticalAlignment="Center" Foreground="{StaticResource Muted}" />
       <Slider x:Name="Strength" Grid.Column="1" Minimum="0" Maximum="1" Value="0.4" Margin="12,0" AutomationProperties.Name="Background removal strength" />
