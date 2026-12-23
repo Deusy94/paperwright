@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
@@ -17,14 +18,16 @@ public partial class MainWindow : Window
     private static readonly FilePickerFileType ImageType = new("Images") { Patterns = [.. ImageExtensions.Select(e => "*" + e)], MimeTypes = ["image/*"] };
 
     private readonly ImageLibrary _library;
+    private readonly RecentFiles _recent;
     private readonly List<Bitmap> _thumbnails = [];
     private bool _fitWidth = true, _closing, _saving;
 
-    public MainWindow() : this(new ImageLibrary(ImageLibrary.DefaultFolder)) { } // For the XAML previewer.
+    public MainWindow() : this(new ImageLibrary(ImageLibrary.DefaultFolder), new RecentFiles(RecentFiles.DefaultPath)) { } // For the XAML previewer.
 
-    public MainWindow(ImageLibrary library)
+    public MainWindow(ImageLibrary library, RecentFiles recent)
     {
         _library = library;
+        _recent = recent;
         InitializeComponent();
 
         OpenButton.Click += async (_, _) => await ChooseDocumentAsync();
@@ -38,6 +41,19 @@ public partial class MainWindow : Window
         FitButton.Click += (_, _) => FitWidth();
         SignButton.Click += async (_, _) => await PlaceSignatureAsync();
         AddImageButton.Click += async (_, _) => await ChooseImageAsync();
+        RecentButton.Click += (_, _) => RecentMenu().ShowAt(RecentButton);
+        EveryPageButton.Click += (_, _) => RepeatOnEveryPage();
+        DuplicateButton.Click += (_, _) => { Document.DuplicateSelected(); Document.Focus(); };
+        RemoveButton.Click += (_, _) => { Document.DeleteSelected(); Document.Focus(); };
+        PageBox.KeyDown += OnPageBoxKey;
+        PageBox.LostFocus += (_, _) => UpdatePageNumber();
+        PageBox.GotFocus += (_, _) => PageBox.SelectAll();
+        Document.ContextRequested += (_, e) =>
+        {
+            if (Document.Selected is null || Document.Placing is not null) return;
+            SelectionMenu().ShowAt(Document, true);
+            e.Handled = true;
+        };
         NoticeClose.Click += (_, _) => Notice.IsVisible = false;
 
         Document.StateChanged += UpdateState;
@@ -46,7 +62,7 @@ public partial class MainWindow : Window
             _library.Used(image.Id, width);
             ShowLibrary();
         };
-        Scroller.ScrollChanged += (_, _) => UpdatePageLabel();
+        Scroller.ScrollChanged += (_, _) => UpdatePageNumber();
         Scroller.SizeChanged += (_, _) => { if (_fitWidth) FitWidth(); };
         Scroller.AddHandler(PointerWheelChangedEvent, OnWheel, RoutingStrategies.Tunnel);
         AddHandler(KeyDownEvent, OnShortcut, RoutingStrategies.Tunnel);
@@ -61,6 +77,7 @@ public partial class MainWindow : Window
         Closing += OnClosing;
 
         ShowLibrary();
+        ShowRecent();
         UpdateState();
     }
 
@@ -104,6 +121,8 @@ public partial class MainWindow : Window
             }
         }
 
+        _recent.Add(session.SourcePath);
+        ShowRecent();
         var previous = Document.Session;
         Document.Load(session);
         previous?.Dispose();
@@ -146,6 +165,8 @@ public partial class MainWindow : Window
         try
         {
             await Document.Session!.SaveAsync(path);
+            _recent.Add(Path.GetFullPath(path));
+            ShowRecent();
             return true;
         }
         catch (Exception e) when (e is PdfException or IOException or UnauthorizedAccessException)
@@ -188,12 +209,30 @@ public partial class MainWindow : Window
         if (files.FirstOrDefault()?.TryGetLocalPath() is { } path) await ImportImageAsync(path);
     }
 
-    public async Task ImportImageAsync(string path)
+    public Task ImportImageAsync(string path) => ImportImageAsync(() => File.ReadAllBytes(path), Path.GetFileNameWithoutExtension(path));
+
+    /// <summary>Adds an image, or opens a PDF, that was copied in another program.</summary>
+    private async Task PasteAsync()
+    {
+        if (Clipboard is not { } clipboard) return;
+        var file = (await clipboard.TryGetFilesAsync())?.FirstOrDefault()?.TryGetLocalPath();
+        if (file is not null && IsPdf(file)) await OpenDocumentAsync(file);
+        else if (file is not null && ImageExtensions.Contains(Path.GetExtension(file).ToLowerInvariant())) await ImportImageAsync(file);
+        else if (await clipboard.TryGetBitmapAsync() is { } bitmap)
+        {
+            using var png = new MemoryStream();
+            using (bitmap) bitmap.Save(png, new PngBitmapEncoderOptions());
+            await ImportImageAsync(png.ToArray, "Signature");
+        }
+        else StatusText.Text = "There is no image to paste. Copy one first, then press Ctrl+V.";
+    }
+
+    private async Task ImportImageAsync(Func<byte[]> read, string name)
     {
         try
         {
-            var preparer = await Task.Run(() => new ImagePreparer(File.ReadAllBytes(path)));
-            var dialog = new ImportDialog(preparer, Path.GetFileNameWithoutExtension(path));
+            var preparer = await Task.Run(() => new ImagePreparer(read()));
+            var dialog = new ImportDialog(preparer, name);
             if (await dialog.ShowDialog<PreparedImage?>(this) is not { } prepared) return;
             var item = _library.Add(dialog.ImageName, prepared);
             ShowLibrary();
@@ -329,8 +368,10 @@ public partial class MainWindow : Window
             {
                 Key.O => async () => await ChooseDocumentAsync(),
                 Key.S => async () => await SaveAsync(shift),
+                Key.V when !shift && !PageBox.IsFocused => async () => await PasteAsync(),
+                Key.D when !shift => Document.DuplicateSelected,
                 Key.G => async () => await PlaceSignatureAsync(),
-                Key.Z when !shift => () => Document.Session?.Undo(),
+                Key.Z when !shift && !PageBox.IsFocused => () => Document.Session?.Undo(),
                 Key.Y or Key.Z => () => Document.Session?.Redo(),
                 Key.OemPlus or Key.Add => () => ZoomBy(1.2),
                 Key.OemMinus or Key.Subtract => () => ZoomBy(1 / 1.2),
@@ -355,6 +396,8 @@ public partial class MainWindow : Window
         Welcome.IsVisible = !open;
         SaveButton.IsEnabled = open && session!.IsDirty && !_saving;
         SaveAsButton.IsEnabled = open && !_saving;
+        SelectionPanel.IsVisible = Document.Selected is not null;
+        EveryPageButton.IsVisible = session?.Pdf.Pages.Count > 1;
         UndoButton.IsEnabled = session?.CanUndo == true;
         RedoButton.IsEnabled = session?.CanRedo == true;
         ZoomInButton.IsEnabled = ZoomOutButton.IsEnabled = FitButton.IsEnabled = open;
@@ -367,10 +410,120 @@ public partial class MainWindow : Window
             : session!.OutputPath is { } saved && !session.IsDirty ? $"Saved to {saved}"
             : Document.Selected is not null ? "Drag to move, drag a corner to resize, use the arrow keys for small steps, or press Delete to remove it."
             : session!.SourcePath;
-        UpdatePageLabel();
+        UpdatePageNumber();
     }
 
-    private void UpdatePageLabel() => PageLabel.Text = Document.Session is { } session
-        ? $"Page {Document.PageAt(Scroller.Offset.Y + Scroller.Bounds.Height / 2) + 1} of {session.Pdf.Pages.Count}"
-        : "";
+    private int CurrentPage => Document.PageAt(Scroller.Offset.Y + Scroller.Bounds.Height / 2);
+
+    private void UpdatePageNumber()
+    {
+        PagePanel.IsVisible = Document.Session is not null;
+        if (Document.Session is not { } session) return;
+        PageCount.Text = $"of {session.Pdf.Pages.Count}";
+        if (!PageBox.IsFocused) PageBox.Text = (CurrentPage + 1).ToString();
+    }
+
+    private void OnPageBoxKey(object? sender, KeyEventArgs e)
+    {
+        if (e.Key is not (Key.Enter or Key.Escape) || Document.Session is not { } session) return;
+        if (e.Key == Key.Enter && int.TryParse(PageBox.Text, out var number))
+        {
+            var page = Math.Clamp(number, 1, session.Pdf.Pages.Count) - 1;
+            Scroller.Offset = new Vector(Scroller.Offset.X, Math.Max(0, Document.PageTop(page) - 12));
+        }
+        e.Handled = true;
+        Document.Focus();
+        UpdatePageNumber();
+    }
+
+    // ---- The selected image
+
+    private void RepeatOnEveryPage()
+    {
+        var added = Document.RepeatSelectedOnEveryPage();
+        Document.Focus();
+        StatusText.Text = added switch
+        {
+            0 => "It is already on every page.",
+            1 => "Added to 1 more page. Undo removes it.",
+            _ => $"Added to {added} more pages. Undo removes them all.",
+        };
+    }
+
+    private MenuFlyout SelectionMenu()
+    {
+        var everyPage = new MenuItem { Header = "Put on every page", IsEnabled = Document.Session!.Pdf.Pages.Count > 1 };
+        everyPage.Click += (_, _) => RepeatOnEveryPage();
+        var duplicate = new MenuItem { Header = "Duplicate", InputGesture = new KeyGesture(Key.D, KeyModifiers.Control) };
+        duplicate.Click += (_, _) => Document.DuplicateSelected();
+        var remove = new MenuItem { Header = "Remove", InputGesture = new KeyGesture(Key.Delete) };
+        remove.Click += (_, _) => Document.DeleteSelected();
+        return new MenuFlyout { Items = { everyPage, duplicate, remove } };
+    }
+
+    // ---- Recent files
+
+    private MenuFlyout RecentMenu()
+    {
+        var menu = new MenuFlyout { Placement = PlacementMode.BottomEdgeAlignedLeft };
+        foreach (var file in _recent.Files)
+        {
+            // A TextBlock, because plain text headers treat "_" as a keyboard hint.
+            var item = new MenuItem { Header = new TextBlock { Text = Path.GetFileName(file) } };
+            ToolTip.SetTip(item, file);
+            item.Click += async (_, _) => await OpenRecentAsync(file);
+            menu.Items.Add(item);
+        }
+        if (_recent.Files.Count == 0) menu.Items.Add(new MenuItem { Header = "No recent PDFs", IsEnabled = false });
+        else
+        {
+            var clear = new MenuItem { Header = "Clear this list" };
+            clear.Click += (_, _) => { _recent.Clear(); ShowRecent(); };
+            menu.Items.Add(new Separator());
+            menu.Items.Add(clear);
+        }
+        return menu;
+    }
+
+    private void ShowRecent()
+    {
+        RecentPanel.Children.Clear();
+        if (_recent.Files.Count == 0) return;
+        RecentPanel.Children.Add(new TextBlock { Text = "Recent", FontWeight = FontWeight.SemiBold, Margin = new Thickness(10, 0, 0, 4) });
+        foreach (var file in _recent.Files.Take(5))
+        {
+            var text = new StackPanel
+            {
+                Children =
+                {
+                    new TextBlock { Text = Path.GetFileName(file), TextTrimming = TextTrimming.CharacterEllipsis },
+                    new TextBlock { Text = Path.GetDirectoryName(file), TextTrimming = TextTrimming.PathSegmentEllipsis, FontSize = 12, Foreground = (IBrush)this.FindResource("Muted")! },
+                },
+            };
+            var button = new Button
+            {
+                Classes = { "tool" },
+                Height = 48,
+                Padding = new Thickness(10, 0),
+                HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = Avalonia.Layout.HorizontalAlignment.Left,
+                Content = text,
+            };
+            AutomationProperties.SetName(button, "Open " + Path.GetFileName(file));
+            button.Click += async (_, _) => await OpenRecentAsync(file);
+            RecentPanel.Children.Add(button);
+        }
+    }
+
+    private async Task OpenRecentAsync(string file)
+    {
+        if (File.Exists(file))
+        {
+            await OpenDocumentAsync(file);
+            return;
+        }
+        _recent.Remove(file);
+        ShowRecent();
+        await MessageDialog.ShowAsync(this, "This PDF is no longer there", $"{file}\n\nIt may have been moved, renamed or deleted.");
+    }
 }

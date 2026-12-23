@@ -13,7 +13,7 @@ public partial class App : Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
-            var window = new MainWindow(new ImageLibrary(ImageLibrary.DefaultFolder));
+            var window = new MainWindow(new ImageLibrary(ImageLibrary.DefaultFolder), new RecentFiles(RecentFiles.DefaultPath));
             desktop.MainWindow = window;
             // "Open with" in Explorer passes the file as an argument.
             if (desktop.Args is [var path, ..]) window.Opened += async (_, _) => await window.OpenDocumentAsync(path);

@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Threading;
 using Paperwright.App;
 using Paperwright.Core;
@@ -24,6 +25,8 @@ public sealed class AppTests : IDisposable
 {
     private readonly string _folder = Directory.CreateTempSubdirectory("paperwright").FullName;
     public void Dispose() => Directory.Delete(_folder, true);
+
+    private MainWindow NewWindow(string library) => new(new ImageLibrary(library), new RecentFiles(Path.Combine(_folder, "recent.json")));
 
     private static async Task Until(Func<bool> condition)
     {
@@ -73,7 +76,7 @@ public sealed class AppTests : IDisposable
         var photo = Path.Combine(_folder, "My signature.jpg");
         File.WriteAllBytes(photo, Samples.PhotoOfSignature());
         var library = Path.Combine(_folder, "library");
-        var window = new MainWindow(new ImageLibrary(library));
+        var window = NewWindow(library);
         window.Show();
         await Shot(window, "1-welcome");
         var view = Get<DocumentView>(window, "Document");
@@ -137,7 +140,7 @@ public sealed class AppTests : IDisposable
         window.Close();
 
         // Start again: the signature is in the library, at the size used last, and needs one click.
-        window = new MainWindow(new ImageLibrary(library));
+        window = NewWindow(library);
         window.Show();
         view = Get<DocumentView>(window, "Document");
         await window.OpenDocumentAsync(Samples.Path("rotated.pdf"));
@@ -166,7 +169,7 @@ public sealed class AppTests : IDisposable
     [AvaloniaFact]
     public async Task Closing_with_unsaved_changes_asks_first()
     {
-        var window = new MainWindow(new ImageLibrary(_folder));
+        var window = NewWindow(_folder);
         window.Show();
         await window.OpenDocumentAsync(Samples.Path("contract.pdf"));
         Get<DocumentView>(window, "Document").Session!.Add(new Placement(Guid.NewGuid(), 0, 10, 10, 80, 40, Samples.Quarters()));
@@ -188,7 +191,7 @@ public sealed class AppTests : IDisposable
     [AvaloniaFact]
     public async Task Zooming_keeps_the_point_under_the_mouse()
     {
-        var window = new MainWindow(new ImageLibrary(_folder));
+        var window = NewWindow(_folder);
         window.Show();
         await window.OpenDocumentAsync(Samples.Path("contract.pdf"));
         Dispatcher.UIThread.RunJobs();
@@ -217,7 +220,7 @@ public sealed class AppTests : IDisposable
     [AvaloniaFact]
     public async Task Restricted_document_can_be_read_but_not_signed()
     {
-        var window = new MainWindow(new ImageLibrary(_folder));
+        var window = NewWindow(_folder);
         window.Show();
         await window.OpenDocumentAsync(Samples.Path("restricted.pdf"));
         Dispatcher.UIThread.RunJobs();
@@ -225,5 +228,101 @@ public sealed class AppTests : IDisposable
         Assert.True(Get<Border>(window, "Notice").IsVisible);
         await Shot(window, "7-restricted");
         window.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task Selected_image_is_put_on_every_page_and_undone_in_one_step()
+    {
+        var window = NewWindow(_folder);
+        window.Show();
+        await window.OpenDocumentAsync(Samples.Path("contract.pdf"));
+        Dispatcher.UIThread.RunJobs();
+        var view = Get<DocumentView>(window, "Document");
+        Assert.False(Get<StackPanel>(window, "SelectionPanel").IsVisible);
+        view.Session!.Add(new Placement(Guid.NewGuid(), 0, 300, 150, 120, 60, Samples.Quarters()));
+        Dispatcher.UIThread.RunJobs();
+        var rect = view.ToView(view.Session.Placements[0]);
+        Click(window, view.TranslatePoint(rect.Center, window)!.Value);
+        Assert.True(Get<StackPanel>(window, "SelectionPanel").IsVisible);
+        await Shot(window, "8-selected");
+
+        Click(window, Get<Button>(window, "EveryPageButton"));
+        Assert.Equal([0, 1, 2], view.Session.Placements.Select(p => p.Page));
+        Click(window, Get<Button>(window, "EveryPageButton"));
+        Assert.Equal(3, view.Session.Placements.Count);
+        window.KeyPress(Key.Z, RawInputModifiers.Control, PhysicalKey.Z, null);
+        Assert.Single(view.Session.Placements);
+
+        window.KeyPress(Key.D, RawInputModifiers.Control, PhysicalKey.D, null);
+        Assert.Equal(2, view.Session.Placements.Count);
+        Assert.Equal(view.Session.Placements[1], view.Selected);
+        Click(window, Get<Button>(window, "RemoveButton"));
+        Assert.Equal(300, Assert.Single(view.Session.Placements).X);
+    }
+
+    [AvaloniaFact]
+    public async Task Page_number_box_jumps_to_a_page()
+    {
+        var window = NewWindow(_folder);
+        window.Show();
+        await window.OpenDocumentAsync(Samples.Path("contract.pdf"));
+        Dispatcher.UIThread.RunJobs();
+        var box = Get<TextBox>(window, "PageBox");
+        Assert.Equal("1", box.Text);
+        foreach (var (typed, shown) in ((string, string)[])[("3", "3"), ("99", "3"), ("x", "3"), ("2", "2")])
+        {
+            box.Focus();
+            box.Text = typed;
+            window.KeyPress(Key.Enter, RawInputModifiers.None, PhysicalKey.Enter, null);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(shown, box.Text);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Copied_image_is_pasted_into_the_library()
+    {
+        var window = NewWindow(Path.Combine(_folder, "library"));
+        window.Show();
+        using var bitmap = new Avalonia.Media.Imaging.Bitmap(new MemoryStream(Samples.PhotoOfSignature(600, 400)));
+        var data = new DataTransfer();
+        data.Add(DataTransferItem.Create(DataFormat.Bitmap, bitmap));
+        await window.Clipboard!.SetDataAsync(data);
+        window.KeyPress(Key.V, RawInputModifiers.Control, PhysicalKey.V, null);
+        await Until(() => window.OwnedWindows.Count == 1);
+        var dialog = (ImportDialog)window.OwnedWindows[0];
+        await Until(() => Get<Button>(dialog, "AddButton").IsEnabled);
+        Assert.True(Get<CheckBox>(dialog, "ClearPaper").IsChecked);
+        Click(dialog, Get<Button>(dialog, "AddButton"));
+        await Until(() => new ImageLibrary(Path.Combine(_folder, "library")).Items.Count == 1);
+    }
+
+    [AvaloniaFact]
+    public async Task Recent_files_are_offered_next_time_and_missing_ones_are_dropped()
+    {
+        var copy = Path.Combine(_folder, "my_contract.pdf");
+        File.Copy(Samples.Path("contract.pdf"), copy);
+        var window = NewWindow(_folder);
+        window.Show();
+        await window.OpenDocumentAsync(copy);
+        window.Close();
+
+        window = NewWindow(_folder);
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+        await Shot(window, "9-recent");
+        var panel = Get<StackPanel>(window, "RecentPanel");
+        var entry = panel.Children.OfType<Button>().Single();
+        Click(window, entry);
+        await Until(() => Get<DocumentView>(window, "Document").Session is not null);
+        window.Close();
+
+        File.Delete(copy);
+        window = NewWindow(_folder);
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+        Click(window, Get<StackPanel>(window, "RecentPanel").Children.OfType<Button>().Single());
+        await Until(() => window.OwnedWindows.Count == 1);
+        Assert.Empty(new RecentFiles(Path.Combine(_folder, "recent.json")).Files);
     }
 }

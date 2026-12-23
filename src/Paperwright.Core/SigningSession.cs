@@ -27,6 +27,20 @@ public sealed class SigningSession : IDisposable
     public Placement? Find(Guid id) => Placements.FirstOrDefault(p => p.Id == id);
 
     public void Add(Placement placement) => Commit([.. Placements, placement]);
+
+    /// <summary>Repeats an image at the same place on all other pages, as one step to undo.</summary>
+    /// <returns>How many copies were added. Pages that already have it there are left alone.</returns>
+    public int RepeatOnEveryPage(Placement placement)
+    {
+        var copies = Enumerable.Range(0, Pdf.Pages.Count)
+            .Where(page => page != placement.Page)
+            .Select(page => placement.OnPage(page, Pdf.Pages[placement.Page], Pdf.Pages[page]))
+            .Where(copy => !Placements.Any(p => p with { Id = copy.Id } == copy))
+            .ToList();
+        if (copies.Count > 0) Commit([.. Placements, .. copies]);
+        return copies.Count;
+    }
+
     public void Remove(Guid id) => Commit([.. Placements.Where(p => p.Id != id)]);
     public void Replace(Placement placement)
     {

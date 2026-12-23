@@ -11,6 +11,7 @@
               <Path Classes="icon" Data="{StaticResource IconOpen}" /><TextBlock Text="Open" VerticalAlignment="Center" />
             </StackPanel>
           </Button>
+          <Button x:Name="RecentButton" Classes="tool" MinWidth="26" Padding="2,0" Margin="-6,0,0,0" ToolTip.Tip="Recent PDFs" AutomationProperties.Name="Recent PDFs"><Path Classes="icon" Data="{StaticResource IconDown}" /></Button>
           <Button x:Name="SaveButton" Classes="tool" ToolTip.Tip="Save the signed PDF (Ctrl+S)">
             <StackPanel Orientation="Horizontal" Spacing="8">
               <Path Classes="icon" Data="{StaticResource IconSave}" /><TextBlock Text="Save" VerticalAlignment="Center" />
@@ -22,7 +23,12 @@
           <Button x:Name="RedoButton" Classes="tool" ToolTip.Tip="Redo (Ctrl+Y)" AutomationProperties.Name="Redo"><Path Classes="icon" Data="{StaticResource IconRedo}" /></Button>
         </StackPanel>
         <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2">
-          <TextBlock x:Name="PageLabel" VerticalAlignment="Center" Foreground="{StaticResource Muted}" Margin="0,0,14,0" />
+          <StackPanel x:Name="PagePanel" Orientation="Horizontal" Spacing="6" Margin="0,0,14,0">
+            <TextBlock Text="Page" VerticalAlignment="Center" Foreground="{StaticResource Muted}" />
+            <TextBox x:Name="PageBox" Width="46" MinWidth="0" MinHeight="30" Height="30" Padding="4,4" TextAlignment="Center" MaxLength="5"
+                     ToolTip.Tip="Type a page number and press Enter" AutomationProperties.Name="Page number" />
+            <TextBlock x:Name="PageCount" VerticalAlignment="Center" Foreground="{StaticResource Muted}" />
+          </StackPanel>
           <Button x:Name="ZoomOutButton" Classes="tool" ToolTip.Tip="Zoom out (Ctrl+-)" AutomationProperties.Name="Zoom out"><Path Classes="icon" Data="{StaticResource IconMinus}" /></Button>
           <TextBlock x:Name="ZoomLabel" Width="48" TextAlignment="Center" VerticalAlignment="Center" />
           <Button x:Name="ZoomInButton" Classes="tool" ToolTip.Tip="Zoom in (Ctrl++)" AutomationProperties.Name="Zoom in"><Path Classes="icon" Data="{StaticResource IconPlus}" /></Button>
@@ -40,7 +46,16 @@
           </StackPanel>
         </Button>
         <TextBlock DockPanel.Dock="Top" Text="My images" FontWeight="SemiBold" Margin="0,20,0,8" />
-        <Button x:Name="AddImageButton" DockPanel.Dock="Bottom" Classes="plain" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Margin="0,10,0,0">Add image…</Button>
+        <StackPanel x:Name="SelectionPanel" DockPanel.Dock="Bottom" Spacing="8" Margin="0,14,0,0" IsVisible="False">
+          <TextBlock Text="Selected image" FontWeight="SemiBold" />
+          <Button x:Name="EveryPageButton" Classes="plain" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                  ToolTip.Tip="Repeat it at the same place on all other pages">Put on every page</Button>
+          <Grid ColumnDefinitions="*,8,*">
+            <Button x:Name="DuplicateButton" Classes="plain" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" ToolTip.Tip="Duplicate (Ctrl+D)">Duplicate</Button>
+            <Button x:Name="RemoveButton" Grid.Column="2" Classes="plain" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" ToolTip.Tip="Remove from the page (Delete)">Remove</Button>
+          </Grid>
+        </StackPanel>
+        <Button x:Name="AddImageButton" DockPanel.Dock="Bottom" Classes="plain" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Margin="0,10,0,0" ToolTip.Tip="Choose a file, or paste a copied image with Ctrl+V">Add image…</Button>
         <Panel>
           <TextBlock x:Name="EmptyLibrary" TextWrapping="Wrap" Foreground="{StaticResource Muted}" LineHeight="20"
                      Text="Add a photo or scan of your signature once. It stays here, ready for every document." />
@@ -67,6 +82,7 @@
         <TextBlock Text="Open a PDF to sign" FontSize="22" FontWeight="SemiBold" HorizontalAlignment="Center" />
         <TextBlock Text="Drop a file here, or choose one from your computer." Foreground="{StaticResource Muted}" HorizontalAlignment="Center" />
         <Button x:Name="WelcomeOpenButton" Classes="primary" HorizontalAlignment="Center" Margin="0,6,0,0">Open PDF…</Button>
+        <StackPanel x:Name="RecentPanel" Width="420" Margin="0,16,0,0" Spacing="2" />
       </StackPanel>
     </Panel>
   </DockPanel>

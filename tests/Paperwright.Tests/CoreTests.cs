@@ -118,4 +118,27 @@ public sealed class CoreTests : IDisposable
         Assert.False(session.IsDirty);
         Assert.Single(Directory.GetFiles(_folder));
     }
+
+    [Fact]
+    public void Repeating_on_a_page_of_another_size_keeps_the_corner()
+    {
+        var from = new PageSize(600, 800);
+        var corner = new Placement(Guid.NewGuid(), 0, 500, 750, 100, 50, Samples.Quarters());
+        var wide = corner.OnPage(1, from, new PageSize(800, 600));
+        Assert.Equal((700, 550, 100, 50), (wide.X, wide.Y, wide.Width, wide.Height));
+        var tiny = corner.OnPage(2, from, new PageSize(50, 50));
+        Assert.Equal((0, 25, 50, 25), (tiny.X, tiny.Y, tiny.Width, tiny.Height));
+    }
+
+    [Fact]
+    public void Recent_files_are_newest_first_without_repeats()
+    {
+        var path = Path.Combine(_folder, "sub", "recent.json");
+        var recent = new RecentFiles(path);
+        for (var i = 0; i < 12; i++) recent.Add($"file{i}.pdf");
+        recent.Add("FILE9.pdf");
+        var files = new RecentFiles(path).Files;
+        Assert.Equal(8, files.Count);
+        Assert.Equal(["FILE9.pdf", "file11.pdf", "file10.pdf", "file8.pdf"], files.Take(4));
+    }
 }

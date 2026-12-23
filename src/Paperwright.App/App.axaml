@@ -18,6 +18,7 @@
     <StreamGeometry x:Key="IconMinus">M5,12 L19,12</StreamGeometry>
     <StreamGeometry x:Key="IconPlus">M5,12 L19,12 M12,5 L12,19</StreamGeometry>
     <StreamGeometry x:Key="IconMore">M5,12 L5.1,12 M12,12 L12.1,12 M19,12 L19.1,12</StreamGeometry>
+    <StreamGeometry x:Key="IconDown">M7,10 L12,15 L17,10</StreamGeometry>
     <DrawingBrush x:Key="Checker" TileMode="Tile" DestinationRect="0,0,16,16">
       <DrawingBrush.Drawing>
         <DrawingGroup>

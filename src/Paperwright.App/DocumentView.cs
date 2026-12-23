@@ -288,8 +288,15 @@ public sealed class DocumentView : Control
     {
         base.OnPointerPressed(e);
         Focus();
-        if (Session is null || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
+        if (Session is null) return;
         var point = e.GetPosition(this);
+        var button = e.GetCurrentPoint(this).Properties;
+        if (button.IsRightButtonPressed && Placing is null && _drag is null)
+        {
+            Select(HitPlacement(point)?.Id); // So that the menu is about the image under the mouse.
+            return;
+        }
+        if (!button.IsLeftButtonPressed) return;
         _pointer = point;
         e.Handled = true;
 
@@ -394,6 +401,24 @@ public sealed class DocumentView : Control
         InvalidateVisual();
     }
 
+    private void Select(Guid? id)
+    {
+        _selected = id;
+        InvalidateVisual();
+        StateChanged?.Invoke();
+    }
+
+    public void DuplicateSelected()
+    {
+        if (Selected is not { } selected || _drag is not null) return;
+        const double offset = 14;
+        var copy = (selected with { Id = Guid.NewGuid(), X = selected.X + offset, Y = selected.Y + offset }).KeepInside(Session!.Pdf.Pages[selected.Page]);
+        _selected = copy.Id;
+        Session.Add(copy);
+    }
+
+    public int RepeatSelectedOnEveryPage() => Selected is { } selected && _drag is null ? Session!.RepeatOnEveryPage(selected) : 0;
+
     public void DeleteSelected()
     {
         if (Selected is { } selected && _drag is null) Session!.Remove(selected.Id);
@@ -407,7 +432,7 @@ public sealed class DocumentView : Control
         {
             if (_drag is not null) EndDrag(false);
             else if (Placing is not null) StopPlacing();
-            else { _selected = null; InvalidateVisual(); StateChanged?.Invoke(); }
+            else Select(null);
             e.Handled = true;
         }
         else if (Selected is { } selected && _drag is null)

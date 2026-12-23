@@ -6627,3 +6627,208 @@ zlib (part of PDFium)
   Comments) 1950 to 1952 in the files http://tools.ietf.org/html/rfc1950
   (zlib format), rfc1951 (deflate format) and rfc1952 (gzip format).
 */
+
+==============================================================================
+NSIS (setup program only)
+==============================================================================
+
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: nsis
+Upstream-Contact: http://forums.winamp.com/forumdisplay.php?f=65
+Source: https://sourceforge.net/projects/nsis
+
+Files: *
+Copyright: 2003-2021, NSIS Contributors
+  1995-2003, Mark Adler
+  1998-2005, Gilles Vollant
+  1999-2000, 2002, Aladdin Enterprises.
+  1999-2001, Miguel Garrido <mgarrido01@hotmail.com>
+  1999-2021, Nullsoft and Contributors
+  1999-2021, Nullsoft, Jeff Doozan and Contributors
+  2001, Michael Bishop
+  2001-2002, Yaroslav Faybishenko & Justin Frankel
+  2001-2005, Koen van de Sande / Van de Sande Productions
+  2002, Robert Rainwater <rrainwater@yahoo.com>
+  2002-2021, Amir Szekely <kichik@netvision.net.il> and Contributors
+  2002-2021, Amir Szekely <kichik@users.sourceforge.net>
+  2002-2021, Joost Verburg
+  2003-2021, Amir Szekely, Joost Verburg, Dave Laundon
+  2003, Ramon
+  2003, Sunil Kamath
+  2007-2021, Jim Park
+  2011-2021, Anders Kjersem
+  Nik Medved
+License: Zlib
+
+Files: Source/7zip/*
+Copyright: 1999-2006 Igor Pavlov
+  2003-2021 Amir Szekely <kichik@netvision.net.il>
+License: lzma-cpl-exception
+
+Files: Source/bzip2/*
+Copyright: 1999-2021, Nullsoft and Contributors
+  1996-2000 Julian R Seward
+License: bzip2-libbzip-2010
+
+Files: Contrib/System/Source/Call.S
+ Docs/src/bin/halibut/*
+ SCons/Tools/crossmingw.py
+ SCons/Tools/mstoolkit.py
+Copyright: 1999-2001, Simon Tatham and James Aylett.
+  1999-2001, Simon Tatham.
+  2001-2004, The SCons Foundation
+  2004, John Connors
+  2008, Thomas Gaugler <thomas@dadie.net>
+  2008-2021, NSIS Contributors
+  Robert Rainwater
+  Amir Szekely
+License: Expat
+
+Files: Source/boost/*
+Copyright: 1998-1999, Greg Colvin and Beman Dawes
+  1999-2002, boost.org
+  2001-2003, Peter Dimov
+  2002, David Abrahams
+  2003, Daniel Frey
+  2003, Howard Hinnant
+License: NTP
+
+Files: Contrib/NSIS?Menu/nsismenu/nslinks.cpp
+ Contrib/NSIS?Menu/wx/setup.h
+Copyright: 1999, Vaclav Slavik
+ 1997, Julian Smart
+License: wxWindows
+               wxWindows Library Licence, Version 3.1
+               ======================================
+ .
+ Copyright (c) 1998-2005 Julian Smart, Robert Roebling et al
+ .
+ Everyone is permitted to copy and distribute verbatim copies
+ of this licence document, but changing it is not allowed.
+ .
+                      WXWINDOWS LIBRARY LICENCE
+    TERMS AND CONDITIONS FOR COPYING, DISTRIBUTION AND MODIFICATION
+ .
+ This library is free software; you can redistribute it and/or modify it
+ under the terms of the GNU Library General Public Licence as published by
+ the Free Software Foundation; either version 2 of the Licence, or (at your
+ option) any later version.
+ .
+ This library is distributed in the hope that it will be useful, but WITHOUT
+ ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+ FITNESS FOR A PARTICULAR PURPOSE.  See the GNU Library General Public
+ Licence for more details.
+ .
+ You should have received a copy of the GNU Library General Public Licence
+ along with this software, usually in a file named COPYING.LIB.  If not,
+ write to the Free Software Foundation, Inc., 51 Franklin Street, Fifth
+ Floor, Boston, MA 02110-1301 USA.
+ .
+ EXCEPTION NOTICE
+ .
+ 1. As a special exception, the copyright holders of this library give
+ permission for additional uses of the text contained in this release of the
+ library as licenced under the wxWindows Library Licence, applying either
+ version 3.1 of the Licence, or (at your option) any later version of the
+ Licence as published by the copyright holders of version 3.1 of the Licence
+ document.
+ .
+ 2. The exception is that you may use, copy, link, modify and distribute
+ under your own terms, binary object code versions of works based on the
+ Library.
+ .
+ 3. If you copy code from files distributed under the terms of the GNU
+ General Public Licence or the GNU Library General Public Licence into a
+ copy of this library, as this licence permits, the exception does not apply
+ to the code that you add in this way.  To avoid misleading anyone as to the
+ status of such modified files, you must delete this exception notice from
+ such code and/or adjust the licensing conditions notice accordingly.
+ .
+ 4. If you write modifications of your own for this library, it is your
+ choice whether to permit this exception to apply to your modifications.  If
+ you do not wish that, you must delete the exception notice from such code
+ and/or adjust the licensing conditions notice accordingly.
+
+License: bzip2-libbzip-2010
+ Redistribution and use in source and binary forms, with or without
+ modification, are permitted provided that the following conditions
+ are met:
+ .
+ 1. Redistributions of source code must retain the above copyright
+    notice, this list of conditions and the following disclaimer.
+ .
+ 2. The origin of this software must not be misrepresented; you must
+    not claim that you wrote the original software.  If you use this
+    software in a product, an acknowledgment in the product
+    documentation would be appreciated but is not required.
+ .
+ 3. Altered source versions must be plainly marked as such, and must
+    not be misrepresented as being the original software.
+ .
+ 4. The name of the author may not be used to endorse or promote
+    products derived from this software without specific prior written
+    permission.
+ .
+ THIS SOFTWARE IS PROVIDED BY THE AUTHOR ``AS IS'' AND ANY EXPRESS
+ OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+ WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY
+ DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+ DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE
+ GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+ INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY,
+ WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+ NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+License: Expat
+ The MIT License
+ .
+ Permission is hereby granted, free of charge, to any person
+ obtaining a copy of this software and associated
+ documentation files (the "Software"), to deal in the Software
+ without restriction, including without limitation the rights to
+ use, copy, modify, merge, publish, distribute, sublicense,
+ and/or sell copies of the Software, and to permit persons to
+ whom the Software is furnished to do so, subject to the
+ following conditions:
+ .
+ The above copyright notice and this permission notice shall
+ be included in all copies or substantial portions of the
+ Software.
+ .
+ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT
+ WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
+ INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+ MERCHANTABILITY, FITNESS FOR A PARTICULAR
+ PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+ SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+ LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+ CONNECTION WITH THE SOFTWARE OR THE USE OR
+ OTHER DEALINGS IN THE SOFTWARE.
+
+License: lzma-cpl-exception
+ Common Public License version 1.0
+ .
+ THE ACCOMPANYING PROGRAM IS PROVIDED UNDER THE TERMS OF THIS COMMON PUBLIC LICENSE ("AGREEMENT"). ANY USE, REPRODUCTION OR DISTRIBUTION OF THE PROGRAM CONSTITUTES RECIPIENT'S ACCEPTANCE OF THIS AGREEMENT.
+ .
+ 1. DEFINITIONS
+ .
+ "Contribution" means:
+ .
+      a) in the case of the initial Contributor, the initial code and documentation distributed under this Agreement, and
+      b) in the case of each subsequent Contributor:
+ .
+      i) changes to the Program, and
+ .
+      ii) additions to the Program;
+ .
+      where such changes and/or additions to the Program originate from and are distributed by that particular Contributor. A Contribution 'originates' from a Contributor if it was added to the Program by such Contributor itself or anyone acting on such Contributor's behalf. Contributions do not include additions to the Program which: (i) are separate modules of software distributed in conjunction with the Program under their own license agreement, and (ii) are not derivative works of the Program.
+ .
+ "Contributor" means any person or entity that distributes the Program.
+ .
+ "Licensed Patents " mean patent claims licensable by a Contributor which are necessarily infringed by the use or sale of its Contribution alone or when combined with the Program.
+ .
+ "Program" means the Contributions distributed in accordance with this Agreement.

@@ -39,6 +39,25 @@ public sealed record Placement(Guid Id, int Page, double X, double Y, double Wid
         Y = Math.Clamp(Y, 0, Math.Max(0, size.Height - Height)),
     };
 
+    /// <summary>A copy at the matching place on another page. On a page of another size it keeps its share of the free space.</summary>
+    public Placement OnPage(int page, PageSize from, PageSize to)
+    {
+        var width = FitWidth(Width, Width / Height, to);
+        var height = width * Height / Width;
+        return this with
+        {
+            Id = Guid.NewGuid(),
+            Page = page,
+            X = Move(X, from.Width - Width, to.Width - width),
+            Y = Move(Y, from.Height - Height, to.Height - height),
+            Width = width,
+            Height = height,
+        };
+
+        static double Move(double position, double roomBefore, double roomAfter) =>
+            roomBefore == roomAfter ? position : roomBefore <= 0 ? 0 : position / roomBefore * roomAfter;
+    }
+
     /// <summary>Resizes in proportion by dragging one corner to a point. The opposite corner does not move.</summary>
     public Placement DragCorner(bool left, bool top, double x, double y, PageSize size)
     {

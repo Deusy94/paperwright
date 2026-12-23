@@ -10,6 +10,7 @@ Paperwright is original code. It uses these open source components, all under li
 | [SkiaSharp](https://github.com/mono/SkiaSharp) and Skia | Images | MIT / BSD 3-Clause |
 | [ANGLE](https://chromium.googlesource.com/angle/angle) | Graphics on Windows | BSD 3-Clause |
 | [MicroCom](https://github.com/kekekeks/MicroCom) | Windows interop | MIT |
+| [NSIS](https://nsis.sourceforge.io) | The setup program only | zlib |
 | [Inter](https://github.com/rsms/inter) | Fallback font | SIL Open Font Licence 1.1 |
 
 The full texts are in [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt). Ship that file with every copy of the app.
