@@ -42,12 +42,13 @@ public sealed unsafe partial class PdfFile : IDisposable
     /// <summary>True for a form in a format (dynamic XFA) that few programs can show.</summary>
     public bool HasUnsupportedForm { get; }
     /// <summary>True when the PDF carries a certificate-based signature, which any change will affect.</summary>
-    public bool HasDigitalSignature { get; }
+    public bool HasDigitalSignature => _signatures.Value.Count > 0;
 
     public PdfFile(byte[] bytes, string? password = null)
     {
         _bytes = bytes;
         _password = password;
+        _signatures = new(FindSignatures);
         lock (Pdfium.Gate)
         {
             _pin = GCHandle.Alloc(bytes, GCHandleType.Pinned);
@@ -81,7 +82,6 @@ public sealed unsafe partial class PdfFile : IDisposable
             MayCopy = Pdfium.Allows(_document, Pdfium.PermissionCopy);
             IsEncrypted = Pdfium.FPDF_GetSecurityHandlerRevision(_document) >= 0;
             HasUnsupportedForm = Pdfium.FPDF_GetFormType(_document) == Pdfium.FormXfa;
-            HasDigitalSignature = Pdfium.FPDF_GetSignatureCount(_document) > 0;
         }
         if (Pages.Count == 0)
         {

@@ -85,7 +85,7 @@ public sealed partial class DocumentView
     public (double? Size, Ink Colour)? Style =>
         _editor is { Field: null, Placement: not { Content: Remark } } editor ? (editor.Size, editor.Colour)
         : Selected is { Content: Outlined outlined } selected ? (selected.FontSize, outlined.Colour)
-        : Placing is { Content: not (StampImage or Remark) } placing ? (placing.Content is StampMark ? null : TextSize, Colour)
+        : Placing is { Asked: null, Content: not (StampImage or Remark) } placing ? (placing.Content is StampMark ? null : TextSize, Colour)
         : null;
 
     public void SetTextSize(double size)

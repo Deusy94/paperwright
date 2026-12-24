@@ -31,6 +31,8 @@
     <StreamGeometry x:Key="IconFind">M10.5,4 A6.5,6.5 0 1 1 10.5,17 A6.5,6.5 0 1 1 10.5,4 M15.2,15.2 L20,20</StreamGeometry>
     <StreamGeometry x:Key="IconUp">M7,14 L12,9 L17,14</StreamGeometry>
     <StreamGeometry x:Key="IconComment">M4,5 L20,5 L20,16 L11,16 L7,20 L7,16 L4,16 Z M8,9 L16,9 M8,12 L13,12</StreamGeometry>
+    <StreamGeometry x:Key="IconSeal">M12,3 L19,5.5 L19,11.5 C19,16.5 15.5,19.5 12,21 C8.5,19.5 5,16.5 5,11.5 L5,5.5 Z M8.6,12 L11,14.4 L15.4,9.6</StreamGeometry>
+    <StreamGeometry x:Key="IconWarning">M12,4 L21,20 L3,20 Z M12,10 L12,14.5 M12,17 L12,17.1</StreamGeometry>
     <StreamGeometry x:Key="IconHighlight">M9,11 L16,4 L20,8 L13,15 Z M9,11 L7,15 L9,17 L13,15 M4,20.5 L20,20.5</StreamGeometry>
     <DrawingBrush x:Key="Checker" TileMode="Tile" DestinationRect="0,0,16,16">
       <DrawingBrush.Drawing>

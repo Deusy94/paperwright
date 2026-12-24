@@ -15,7 +15,8 @@ public partial class App : Application
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
             AppDomain.CurrentDomain.UnhandledException += (_, e) => { if (e.ExceptionObject is Exception error) ErrorLog.Write(error); };
-            var window = new MainWindow(new ImageLibrary(ImageLibrary.DefaultFolder), new RecentFiles(RecentFiles.DefaultPath), Recovery.DefaultFolder, new Preferences(Preferences.DefaultPath));
+            var window = new MainWindow(new ImageLibrary(ImageLibrary.DefaultFolder), new RecentFiles(RecentFiles.DefaultPath), Recovery.DefaultFolder, new Preferences(Preferences.DefaultPath),
+                new CertificateList(CertificateList.DefaultFolder));
             Dispatcher.UIThread.UnhandledException += (_, e) =>
             {
                 ErrorLog.Write(e.Exception);

@@ -28,11 +28,12 @@ public partial class MainWindow : Window
     public MainWindow() : this(new ImageLibrary(ImageLibrary.DefaultFolder), new RecentFiles(RecentFiles.DefaultPath)) { } // For the XAML previewer.
 
     /// <param name="recoveryFolder">Where to note unsaved work, or null not to.</param>
-    public MainWindow(ImageLibrary library, RecentFiles recent, string? recoveryFolder = null, Preferences? preferences = null)
+    public MainWindow(ImageLibrary library, RecentFiles recent, string? recoveryFolder = null, Preferences? preferences = null, CertificateList? certificates = null)
     {
         _recoveryFolder = recoveryFolder;
         _recovery = recoveryFolder is null ? null : new Recovery(recoveryFolder);
         _preferences = preferences ?? new Preferences(null);
+        _certificates = certificates ?? new CertificateList(CertificateList.DefaultFolder);
         _library = library;
         _recent = recent;
         InitializeComponent();
@@ -93,6 +94,7 @@ public partial class MainWindow : Window
         Pages.PageChosen += ShowPage;
         Pages.SelectionChanged += UpdatePageTools;
         AttachReview();
+        AttachSignatures();
         NoticeClose.Click += (_, _) => Notice.IsVisible = false;
 
         Document.StateChanged += UpdateState;
@@ -147,20 +149,24 @@ public partial class MainWindow : Window
 
     public async Task OpenDocumentAsync(string path)
     {
-        if (!await ConfirmLeaveAsync()) return;
+        if (await ConfirmLeaveAsync()) await ShowDocumentAsync(path);
+    }
+
+    /// <summary>Opens a PDF in place of the present one, whose changes are given up.</summary>
+    private async Task ShowDocumentAsync(string path)
+    {
         if (await ReadAsync(path, password => new SigningSession(path, password)) is not { } session) return;
 
         _recent.Add(session.SourcePath);
         ShowRecent();
         var previous = Document.Session;
         session.Changed += () => _recovery?.Update(session);
-        var told = false;
+        string? told = null;
         session.Changed += () =>
         {
-            if (told || !session.IsArranged || !session.Pdf.HasDigitalSignature && !session.Pdf.IsEncrypted) return;
-            told = true;
-            ShowNotice(session.Pdf.HasDigitalSignature ? "With its pages changed, the certificate-based digital signature in this PDF will no longer be valid."
-                : "With its pages changed, the PDF you save will no longer be protected by a password or by its author's limits.");
+            if (!session.IsDirty || EffectOfChange(session) is not { } effect || effect == told) return;
+            told = effect;
+            ShowNotice(effect);
         };
         _recovery?.Update(session); // The work on the previous document was saved or given up.
         StopFinding();
@@ -179,11 +185,11 @@ public partial class MainWindow : Window
         Document.Focus();
         var notice = !session.Pdf.MayModify
                 ? session.Pdf.MayFill ? "The author of this PDF does not allow changes to it, except filling in its form." : "The author of this PDF does not allow changes to it, so you can read it here but not sign it."
-            : session.Pdf.HasDigitalSignature ? "This PDF already has a certificate-based digital signature. Other programs may report it as changed if you add something."
             : session.Pdf.HasUnsupportedForm ? "This form uses a format (XFA) that only Adobe programs show in full. It cannot be filled in here."
             : null;
         if (notice is null) Notice.IsVisible = false;
         else ShowNotice(notice);
+        await CheckSignaturesAsync(session, notice is null);
     }
 
     /// <summary>Opens a PDF, asking for its password if needed. Tells the user when it cannot be opened, and then returns null.</summary>
@@ -206,9 +212,13 @@ public partial class MainWindow : Window
         }
     }
 
+    private const string NoticeColour = "#FFF4DC";
+
     private void ShowNotice(string text)
     {
         NoticeText.Text = text;
+        Notice.Background = Brush.Parse(NoticeColour);
+        NoticeDetails.IsVisible = false;
         Notice.IsVisible = true;
     }
 
@@ -592,6 +602,7 @@ public partial class MainWindow : Window
                 Key.A when !shift && Document.IsFocused => Document.MarkAllText,
                 Key.H when !shift && !typing => Document.Highlight,
                 Key.M when !shift && !typing => Document.StartCommenting,
+                Key.G when shift => async () => await SignWithCertificateAsync(),
                 Key.G => async () => await PlaceSignatureAsync(),
                 Key.Z when !shift && !typing => () => Document.Session?.Undo(),
                 Key.Y or Key.Z when !typing => () => Document.Session?.Redo(),
@@ -633,7 +644,7 @@ public partial class MainWindow : Window
         var open = session is not null;
         Welcome.IsVisible = !open;
         SaveButton.IsEnabled = open && session!.IsDirty && !_saving;
-        SaveAsButton.IsEnabled = open && !_saving;
+        SaveAsButton.IsEnabled = CertificateButton.IsEnabled = open && !_saving;
         PrintButton.IsEnabled = session?.Pdf.MayPrint == true && !_saving && !_printing;
         var style = Document.Style;
         StylePanel.IsVisible = style is not null;
