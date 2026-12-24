@@ -21,7 +21,7 @@ For anything larger than a small fix, open an issue first, so that the work isn'
 Please keep to these:
 
 - **Saving must never damage a PDF.** Read [how saving works](README.md#how-saving-works) before you change it, and test it with a reopened file.
-- **The app works offline.** It sends nothing anywhere.
+- **The app works offline.** It sends nothing anywhere, with one exception that is off until the user chooses it: a time service that confirms when a certificate signature was made. It gets a fingerprint of the signature and nothing else.
 - **Windows and Linux** both have to work. A test for only one of them says so with `Assert.SkipUnless(OperatingSystem.IsLinux(), "…")`.
 - **New components** need a licence that allows free and commercial use. Add them to `THIRD-PARTY-NOTICES.md` and `THIRD-PARTY-LICENSES.txt`.
 - **Test files** in `tests/Paperwright.Tests/Fixtures` contain no real documents or personal details.

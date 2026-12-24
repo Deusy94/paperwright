@@ -59,6 +59,12 @@ internal static unsafe partial class Pdfium
     [LibraryImport(Lib)] public static partial int FPDF_GetPageCount(nint document);
     [LibraryImport(Lib)] public static partial int FPDF_GetPageSizeByIndexF(nint document, int index, Size* size);
     [LibraryImport(Lib)] public static partial int FPDF_GetSignatureCount(nint document);
+    [LibraryImport(Lib)] public static partial nint FPDF_GetSignatureObject(nint document, int index);
+    [LibraryImport(Lib)] public static partial CULong FPDFSignatureObj_GetContents(nint signature, void* buffer, CULong length);
+    [LibraryImport(Lib)] public static partial CULong FPDFSignatureObj_GetByteRange(nint signature, int* buffer, CULong length);
+    [LibraryImport(Lib)] public static partial CULong FPDFSignatureObj_GetSubFilter(nint signature, byte* buffer, CULong length);
+    [LibraryImport(Lib)] public static partial CULong FPDFSignatureObj_GetTime(nint signature, byte* buffer, CULong length);
+    [LibraryImport(Lib)] public static partial uint FPDFSignatureObj_GetDocMDPPermission(nint signature);
     [LibraryImport(Lib)] private static partial CULong FPDF_GetDocPermissions(nint document);
 
     [LibraryImport(Lib)] public static partial int FPDF_GetSecurityHandlerRevision(nint document);

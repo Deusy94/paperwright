@@ -1,7 +1,7 @@
 <Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:app="using:Paperwright.App" x:Class="Paperwright.App.MainWindow"
         Title="Paperwright" Icon="avares://Paperwright/Assets/app.ico"
-        Width="1180" Height="800" MinWidth="920" MinHeight="480" WindowStartupLocation="CenterScreen">
+        Width="1180" Height="800" MinWidth="1000" MinHeight="480" WindowStartupLocation="CenterScreen">
   <DockPanel>
     <Border DockPanel.Dock="Top" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Padding="10,8">
       <Grid ColumnDefinitions="Auto,*,Auto">
@@ -29,6 +29,7 @@
           <Button x:Name="RedoButton" Classes="tool" ToolTip.Tip="Redo (Ctrl+Y)" AutomationProperties.Name="Redo"><Path Classes="icon" Data="{StaticResource IconRedo}" /></Button>
         </StackPanel>
         <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2">
+          <Button x:Name="SignaturesButton" Classes="tool" IsVisible="False" ToolTip.Tip="Show who signed this PDF with a certificate" AutomationProperties.Name="Certificate signatures"><Path Classes="icon" Data="{StaticResource IconSeal}" /></Button>
           <Button x:Name="FindButton" Classes="tool" ToolTip.Tip="Find text (Ctrl+F)" AutomationProperties.Name="Find text"><Path Classes="icon" Data="{StaticResource IconFind}" /></Button>
           <Button x:Name="CommentsButton" Classes="tool" Margin="0,0,14,0" ToolTip.Tip="Show the list of highlights and comments (F6)" AutomationProperties.Name="List of comments"><Path Classes="icon" Data="{StaticResource IconComment}" /></Button>
           <StackPanel x:Name="PagePanel" Orientation="Horizontal" Spacing="6" Margin="0,0,14,0">
@@ -53,6 +54,8 @@
             <Path Classes="icon" Data="{StaticResource IconSign}" /><TextBlock Text="Place signature" VerticalAlignment="Center" />
           </StackPanel>
         </Button>
+        <Button x:Name="CertificateButton" DockPanel.Dock="Top" Classes="plain" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Margin="0,8,0,0"
+                ToolTip.Tip="Seal the PDF with a certificate, so that later changes are noticed (Ctrl+Shift+G)">Sign with a certificate…</Button>
         <Grid DockPanel.Dock="Top" ColumnDefinitions="*,*,*,*" Margin="-3,8,-3,0">
           <Button x:Name="TextButton" Classes="tool pad" Grid.Column="0" ToolTip.Tip="Type text on the page (Ctrl+T)">
             <StackPanel Spacing="1"><Path Classes="icon" Data="{StaticResource IconText}" HorizontalAlignment="Center" /><TextBlock Text="Text" FontSize="12" HorizontalAlignment="Center" /></StackPanel>
@@ -157,9 +160,10 @@
     </Border>
 
     <Border x:Name="Notice" DockPanel.Dock="Top" Background="#FFF4DC" Padding="16,9" IsVisible="False">
-      <Grid ColumnDefinitions="*,Auto">
+      <Grid ColumnDefinitions="*,Auto,Auto">
         <TextBlock x:Name="NoticeText" TextWrapping="Wrap" VerticalAlignment="Center" />
-        <Button x:Name="NoticeClose" Grid.Column="1" Classes="tool" Height="28">Dismiss</Button>
+        <Button x:Name="NoticeDetails" Grid.Column="1" Classes="tool" Height="28" IsVisible="False">Details</Button>
+        <Button x:Name="NoticeClose" Grid.Column="2" Classes="tool" Height="28">Dismiss</Button>
       </Grid>
     </Border>
     <Border DockPanel.Dock="Bottom" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Padding="14,6">

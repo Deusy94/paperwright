@@ -5,6 +5,7 @@ using Avalonia.Headless.XUnit;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Paperwright.App;
 using Paperwright.Core;
 using Paperwright.Tests;
@@ -26,7 +27,8 @@ public sealed class AppTests : IDisposable
     private readonly string _folder = Directory.CreateTempSubdirectory("paperwright").FullName;
     public void Dispose() => Directory.Delete(_folder, true);
 
-    private MainWindow NewWindow(string library) => new(new ImageLibrary(library), new RecentFiles(Path.Combine(_folder, "recent.json")));
+    private MainWindow NewWindow(string library) => new(new ImageLibrary(library), new RecentFiles(Path.Combine(_folder, "recent.json")),
+        certificates: new CertificateList(Path.Combine(_folder, "certificates")));
 
     private static async Task Until(Func<bool> condition)
     {
@@ -57,8 +59,11 @@ public sealed class AppTests : IDisposable
         Dispatcher.UIThread.RunJobs();
     }
 
-    private static void Click(Window window, Control control) =>
+    private static void Click(Window window, Control control)
+    {
+        Dispatcher.UIThread.RunJobs(); // It may still have to move to its place.
         Click(window, control.TranslatePoint(new Point(control.Bounds.Width / 2, control.Bounds.Height / 2), window)!.Value);
+    }
 
     private static void DragMouse(Window window, Point from, Point to)
     {
@@ -795,5 +800,117 @@ public sealed class AppTests : IDisposable
         Click(window, Get<StackPanel>(window, "RecentPanel").Children.OfType<Button>().Single());
         await Until(() => window.OwnedWindows.Count == 1);
         Assert.Empty(new RecentFiles(Path.Combine(_folder, "recent.json")).Files);
+    }
+
+    // ---- Certificates
+
+    [AvaloniaFact]
+    public async Task Make_a_certificate_sign_with_it_and_see_what_changes_later()
+    {
+        var window = NewWindow(Path.Combine(_folder, "library"));
+        window.Show();
+        var view = Get<DocumentView>(window, "Document");
+        await window.OpenDocumentAsync(Samples.Path("contract.pdf"));
+        Dispatcher.UIThread.RunJobs();
+        Assert.False(Get<Button>(window, "SignaturesButton").IsVisible);
+        view.Session!.Add(new Placement(Guid.NewGuid(), 0, 100, 500, 80, 40, Samples.Quarters()));
+
+        // Nothing to sign with yet.
+        Click(window, Get<Button>(window, "CertificateButton"));
+        await Until(() => window.OwnedWindows.Count == 1);
+        var dialog = (SignDialog)window.OwnedWindows[0];
+        await Shot(dialog, "sign-1-empty");
+        Assert.False(Get<Button>(dialog, "SignButton").IsEnabled);
+        Click(dialog, Get<Button>(dialog, "CreateButton"));
+        await Until(() => dialog.OwnedWindows.Count == 1);
+        var creating = (CreateCertificateDialog)dialog.OwnedWindows[0];
+        var boxes = creating.GetVisualDescendants().OfType<TextBox>().ToList();
+        var create = creating.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "CreateButton");
+        (boxes[0].Text, boxes[1].Text, boxes[2].Text) = ("Ada Rossi", "secret", "different");
+        Click(creating, create);
+        await Shot(creating, "sign-2-create");
+        Assert.True(creating.IsVisible);
+        boxes[2].Text = "secret";
+        Click(creating, create);
+        await Until(() => Get<Button>(dialog, "SignButton").IsEnabled && dialog.IsEnabled);
+        await Shot(dialog, "sign-3-ready");
+
+        // A wrong password is told, and the dialog stays.
+        Get<TextBox>(dialog, "PasswordBox").Text = "wrong";
+        Click(dialog, Get<Button>(dialog, "SignButton"));
+        await Until(() => Get<TextBlock>(dialog, "Problem").IsVisible && dialog.IsEnabled);
+        Get<CheckBox>(dialog, "ConfirmTime").IsChecked = true;
+        Get<TextBox>(dialog, "AddressBox").Text = "no address";
+        await Shot(dialog, "sign-4-wrong");
+        Get<TextBox>(dialog, "PasswordBox").Text = "secret";
+        Click(dialog, Get<Button>(dialog, "SignButton"));
+        Assert.Contains("time service", Get<TextBlock>(dialog, "Problem").Text);
+        Get<CheckBox>(dialog, "ConfirmTime").IsChecked = false;
+        Click(dialog, Get<Button>(dialog, "SignButton"));
+        await Until(() => view.Placing is not null);
+        Assert.Null(view.Style); // Its look is fixed.
+        Click(window, view.TranslatePoint(new Point(view.PageRect(0).X + 200, view.PageRect(0).Y + 200), window)!.Value);
+        await Until(() => view.Placing is null);
+        Assert.Single(view.Session.Placements); // It is not something to move about.
+
+        // The rest, without the window of the system that asks for a name.
+        var path = Path.Combine(_folder, "contract-signed.pdf");
+        var certificates = new CertificateList(Path.Combine(_folder, "certificates"));
+        using (var identity = certificates.Open(certificates.Items[0], "secret"))
+        {
+            var text = PdfFile.SignatureText("Ada Rossi", DateTimeOffset.Now);
+            var place = Placement.Centred(text, 0, view.Session.Pages[0], 300, 560, text.HeightAt(9) * text.AspectRatio);
+            Assert.True(await window.SignToAsync(path, identity, new SigningOptions { Place = place, Reason = "I agree" }));
+        }
+        Assert.Equal(path, view.Session!.SourcePath);
+        Assert.False(view.Session.IsDirty);
+        Assert.Equal("contract-signed-2.pdf", view.Session.SignedName);
+        Assert.True(Get<Button>(window, "SignaturesButton").IsVisible);
+        Assert.Equal("Signed by Ada Rossi. The PDF has not changed since.", Get<TextBlock>(window, "NoticeText").Text);
+        await Shot(window, "sign-5-signed");
+
+        Click(window, Get<Button>(window, "NoticeDetails"));
+        await Until(() => window.OwnedWindows.Count == 1);
+        await Shot(window.OwnedWindows[0], "sign-6-details");
+        Assert.Contains(window.OwnedWindows[0].GetVisualDescendants().OfType<TextBlock>(), t => t.Text == "This is your own certificate.");
+        window.OwnedWindows[0].Close();
+
+        // A change is announced, and found when the file is opened again.
+        view.Session.Add(new Placement(Guid.NewGuid(), 1, 100, 100, 80, 40, Samples.Quarters()));
+        Assert.Contains("added after it", Get<TextBlock>(window, "NoticeText").Text);
+        var changed = Path.Combine(_folder, "changed.pdf");
+        Assert.True(await window.SaveToAsync(changed));
+        await window.OpenDocumentAsync(changed);
+        Assert.Contains("something was added or changed", Get<TextBlock>(window, "NoticeText").Text);
+        Click(window, Get<Button>(window, "SignaturesButton"));
+        await Until(() => window.OwnedWindows.Count == 1);
+        await Shot(window.OwnedWindows[0], "sign-7-changed");
+        window.OwnedWindows[0].Close();
+        Dispatcher.UIThread.RunJobs();
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task Esc_gives_up_a_certificate_signature()
+    {
+        var window = NewWindow(Path.Combine(_folder, "library"));
+        window.Show();
+        var view = Get<DocumentView>(window, "Document");
+        await window.OpenDocumentAsync(Samples.Path("contract.pdf"));
+        var file = Path.Combine(_folder, "own.p12");
+        File.WriteAllBytes(file, SignatureTests.Ada);
+        var signing = window.SignWithCertificateAsync();
+        await Until(() => window.OwnedWindows.Count == 1);
+        var dialog = (SignDialog)window.OwnedWindows[0];
+        dialog.UseFile(file);
+        Get<TextBox>(dialog, "PasswordBox").Text = "secret";
+        Click(dialog, Get<Button>(dialog, "SignButton"));
+        await Until(() => view.Placing is not null);
+        window.KeyPress(Key.Escape, RawInputModifiers.None, PhysicalKey.Escape, null);
+        await Until(() => signing.IsCompleted);
+        await signing;
+        Assert.False(view.Session!.IsDirty);
+        Assert.Equal(file, Assert.Single(new CertificateList(Path.Combine(_folder, "certificates")).Items).Path);
+        window.Close();
     }
 }

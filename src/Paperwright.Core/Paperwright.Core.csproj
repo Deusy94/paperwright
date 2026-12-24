@@ -5,6 +5,7 @@
   <ItemGroup>
     <PackageReference Include="bblanchon.PDFium.Win32" Version="$(PdfiumVersion)" />
     <PackageReference Include="bblanchon.PDFium.Linux" Version="$(PdfiumVersion)" />
+    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.16" />
     <PackageReference Include="Avalonia.Skia" Version="$(AvaloniaVersion)" />
   </ItemGroup>
 </Project>

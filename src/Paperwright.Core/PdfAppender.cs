@@ -92,6 +92,11 @@ internal sealed partial class PdfAppender
             AddRemarks(page, items);
         }
         if (_newFields.Count > 0) AddFields();
+        return Finish();
+    }
+
+    private byte[] Finish()
+    {
         _finish?.Invoke();
         if (_font is { } font) WriteFont(font);
         foreach (var (id, values) in _edited.Values) Object(id, Dictionary(values));

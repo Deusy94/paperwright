@@ -87,6 +87,9 @@ internal sealed class PdfObjects
     public Dictionary<string, Raw> Dictionary(Raw value) =>
         Resolve(value) is { IsDictionary: true } found ? ReadDictionary(found.Source, found.Start, out _) : throw new FormatException("Not a dictionary.");
 
+    /// <summary>What is in a dictionary that is written out here, not a reference to one.</summary>
+    public static Dictionary<string, Raw> Entries(Raw dictionary) => ReadDictionary(dictionary.Source, dictionary.Start, out _);
+
     /// <summary>The object's number and the generation it really has.</summary>
     public Reference AsStored(Reference id) => id with { Generation = _index[id.Number].Packed ? 0 : _index[id.Number].Generation };
 
@@ -100,6 +103,14 @@ internal sealed class PdfObjects
         position = SkipSpace(_file, position);
         return new Raw(_file, position, SkipValue(_file, position, 0));
     }
+
+    /// <summary>The numbers of all objects that are not deleted.</summary>
+    public IEnumerable<int> Numbers => _index.Where(e => e.Value.Position != Deleted).Select(e => e.Key);
+
+    /// <summary>Whether both have the object at the same place. This is for a file and an earlier version that it starts with.</summary>
+    public bool HasSamePlace(PdfObjects earlier, int number) =>
+        _index.TryGetValue(number, out var here) && earlier._index.TryGetValue(number, out var there) && here == there
+            && (!here.Packed || _index[here.Position] == earlier._index[there.Position]);
 
     public bool Exists(int number) => _index.TryGetValue(number, out var entry) && entry.Position != Deleted;
 
@@ -166,9 +177,11 @@ internal sealed class PdfObjects
         return pages;
     }
 
-    public List<Raw> Array(Raw value)
+    public List<Raw> Array(Raw value) => Resolve(value) is { IsArray: true } array ? Items(array) : throw new FormatException("Not an array.");
+
+    /// <summary>What is in an array that is written out here, not a reference to one.</summary>
+    public static List<Raw> Items(Raw array)
     {
-        if (Resolve(value) is not { IsArray: true } array) throw new FormatException("Not an array.");
         var items = new List<Raw>();
         var at = SkipSpace(array.Source, array.Start + 1);
         while (array.Source[at] != ']')
@@ -345,8 +358,8 @@ internal sealed class PdfObjects
         return result.ToString();
     }
 
-    /// <summary>The characters of a string value.</summary>
-    public static string DecodeString(Raw value)
+    /// <summary>The bytes of a string value.</summary>
+    public static byte[] DecodeBytes(Raw value)
     {
         var source = value.Span;
         var bytes = new List<byte>();
@@ -381,8 +394,13 @@ internal sealed class PdfObjects
             }
         }
         else throw new FormatException("Not a string.");
+        return bytes.ToArray();
+    }
 
-        var data = bytes.ToArray();
+    /// <summary>The characters of a string value.</summary>
+    public static string DecodeString(Raw value)
+    {
+        var data = DecodeBytes(value);
         if (data.AsSpan().StartsWith((byte[])[0xFE, 0xFF])) return Encoding.BigEndianUnicode.GetString(data, 2, data.Length - 2);
         if (data.AsSpan().StartsWith((byte[])[0xFF, 0xFE])) return Encoding.Unicode.GetString(data, 2, data.Length - 2);
         if (data.AsSpan().StartsWith((byte[])[0xEF, 0xBB, 0xBF])) return Encoding.UTF8.GetString(data, 3, data.Length - 3);

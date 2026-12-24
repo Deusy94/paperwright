@@ -5,7 +5,7 @@ namespace Paperwright.Core;
 /// <summary>What the user chose for all documents.</summary>
 public sealed class Preferences
 {
-    private sealed record Values(string Author = "", Ink? Highlight = null);
+    private sealed record Values(string Author = "", Ink? Highlight = null, bool ConfirmsTime = false, string TimeService = Preferences.UsualTimeService);
 
     private readonly string? _path;
     private Values _values = new();
@@ -26,6 +26,14 @@ public sealed class Preferences
 
     /// <summary>The colour of the next highlight.</summary>
     public Ink Highlight { get => _values.Highlight ?? StampHighlight.Yellow; set => Save(_values with { Highlight = value }); }
+
+    /// <summary>A service that anyone may ask, whose certificate Windows and Linux know.</summary>
+    private const string UsualTimeService = "http://timestamp.digicert.com";
+
+    /// <summary>Whether to have an online service confirm the time of certificate signatures. Off until the user chooses it.</summary>
+    public bool ConfirmsTime { get => _values.ConfirmsTime; set => Save(_values with { ConfirmsTime = value }); }
+
+    public string TimeService { get => _values.TimeService; set => Save(_values with { TimeService = value }); }
 
     private void Save(Values values)
     {

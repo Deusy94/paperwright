@@ -1,0 +1,49 @@
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="Paperwright.App.SignDialog" Title="Sign with a certificate" Width="500" SizeToContent="Height" CanResize="False"
+        ShowInTaskbar="False" WindowStartupLocation="CenterOwner">
+  <StackPanel Margin="22" Spacing="14">
+    <StackPanel Spacing="8">
+      <TextBlock Text="Certificate" FontWeight="SemiBold" />
+      <Grid x:Name="ChoiceRow" ColumnDefinitions="*,Auto">
+        <ComboBox x:Name="Choice" HorizontalAlignment="Stretch" AutomationProperties.Name="Certificate" />
+        <Button x:Name="MoreButton" Grid.Column="1" Classes="tool" Margin="4,0,0,0" ToolTip.Tip="Options for this certificate" AutomationProperties.Name="Options for this certificate">
+          <Path Classes="icon" Data="{StaticResource IconMore}" StrokeThickness="2.6" />
+        </Button>
+      </Grid>
+      <TextBlock x:Name="About" TextWrapping="Wrap" LineHeight="20" Foreground="{StaticResource Muted}" />
+      <Grid ColumnDefinitions="*,8,*">
+        <Button x:Name="FileButton" Classes="plain" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" ToolTip.Tip="A .p12 or .pfx file, from whoever issued your certificate">Use a certificate file…</Button>
+        <Button x:Name="CreateButton" Grid.Column="2" Classes="plain" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" ToolTip.Tip="Make a certificate on this computer, for free">Create my own…</Button>
+      </Grid>
+    </StackPanel>
+    <StackPanel x:Name="Settings" Spacing="14">
+      <StackPanel Spacing="6">
+        <TextBlock Text="Password of the certificate" />
+        <TextBox x:Name="PasswordBox" PasswordChar="•" AutomationProperties.Name="Password of the certificate" />
+      </StackPanel>
+      <StackPanel Spacing="6">
+        <TextBlock Text="On the page" />
+        <ComboBox x:Name="Where" HorizontalAlignment="Stretch" AutomationProperties.Name="On the page" />
+      </StackPanel>
+      <StackPanel Spacing="6">
+        <TextBlock Text="Reason (optional)" />
+        <TextBox x:Name="ReasonBox" MaxLength="200" PlaceholderText="For example: I agree to this contract" AutomationProperties.Name="Reason" />
+      </StackPanel>
+      <StackPanel Spacing="4">
+        <CheckBox x:Name="ConfirmTime" Content="Have an online service confirm the time" />
+        <StackPanel Margin="28,0,0,0" Spacing="6">
+          <TextBlock TextWrapping="Wrap" LineHeight="20" FontSize="13" Foreground="{StaticResource Muted}"
+                     Text="It gets a fingerprint of your signature, not the PDF or your name. Without it, the time is only that of this computer." />
+          <TextBox x:Name="AddressBox" AutomationProperties.Name="Address of the time service" />
+        </StackPanel>
+      </StackPanel>
+    </StackPanel>
+    <TextBlock x:Name="Problem" TextWrapping="Wrap" LineHeight="20" Foreground="#A3271F" IsVisible="False" />
+    <TextBlock x:Name="Finality" TextWrapping="Wrap" LineHeight="20" FontSize="13" Foreground="{StaticResource Muted}"
+               Text="This saves a signed copy. In that copy, what you placed on the pages can no longer be moved." />
+    <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+      <Button x:Name="CancelButton" Classes="plain" IsCancel="True">Cancel</Button>
+      <Button x:Name="SignButton" Classes="primary" IsDefault="True">Sign</Button>
+    </StackPanel>
+  </StackPanel>
+</Window>

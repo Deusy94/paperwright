@@ -13,7 +13,11 @@ namespace Paperwright.App;
 
 /// <summary>What follows the pointer until it is put on a page.</summary>
 /// <param name="Content">Null for text that is still to be typed.</param>
-public sealed record PlacingItem(Stamp? Content, double Width, string Name);
+public sealed record PlacingItem(Stamp? Content, double Width, string Name)
+{
+    /// <summary>Gets the place instead of the page, or null when the user gives up.</summary>
+    public TaskCompletionSource<Placement?>? Asked { get; init; }
+}
 
 /// <summary>Draws the pages of a document one above the other, and lets the user put things on them and fill in forms.</summary>
 /// <remarks>The form fields and typing are in DocumentView.Editing.cs. Sits inside a ScrollViewer. Only pages near the visible area are drawn.</remarks>
@@ -83,6 +87,7 @@ public sealed partial class DocumentView : Decorator
         _selected = _hovered = null;
         _drag = null;
         _dragged = null;
+        GiveUpAsking();
         Placing = null;
         Layout();
         StateChanged?.Invoke();
@@ -342,6 +347,7 @@ public sealed partial class DocumentView : Decorator
         SetHighlighting(false);
         _marked = null;
         SelectedRemark = null;
+        GiveUpAsking();
         Placing = item;
         _selected = null;
         Cursor = new Cursor(item.Content is null ? StandardCursorType.Ibeam : StandardCursorType.Cross);
@@ -353,11 +359,24 @@ public sealed partial class DocumentView : Decorator
     public void StopPlacing()
     {
         if (Placing is null) return;
+        GiveUpAsking();
         Placing = null;
         Cursor = Cursor.Default;
         InvalidateVisual();
         StateChanged?.Invoke();
     }
+
+    /// <summary>Lets the user click where something goes, without putting it there.</summary>
+    /// <returns>Null when the user gives up, or does something else instead.</returns>
+    public Task<Placement?> AskForPlaceAsync(PlacingItem item)
+    {
+        var asked = new TaskCompletionSource<Placement?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        StartPlacing(item with { Asked = asked });
+        if (Placing?.Asked != asked) asked.TrySetResult(null);
+        return asked.Task;
+    }
+
+    private void GiveUpAsking() => Placing?.Asked?.TrySetResult(null);
 
     private Placement? PlacingPreview()
     {
@@ -415,6 +434,12 @@ public sealed partial class DocumentView : Decorator
                 return;
             }
             if (PlacingPreview() is not { } placement) return;
+            if (Placing.Asked is { } asked)
+            {
+                asked.TrySetResult(placement);
+                StopPlacing();
+                return;
+            }
             if (placement.Content is StampNote)
             {
                 StopPlacing();

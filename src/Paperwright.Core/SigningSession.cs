@@ -229,6 +229,17 @@ public sealed class SigningSession : IDisposable
 
     public string SuggestedName => Path.GetFileNameWithoutExtension(SourcePath) + (Placements.Any(p => p.Content is StampImage) ? "-signed.pdf" : Fields.Count > 0 ? "-filled.pdf" : "-edited.pdf");
 
+    /// <summary>A name for a copy with a certificate signature. A second one gets a number, so that it does not replace the first.</summary>
+    public string SignedName
+    {
+        get
+        {
+            var name = Path.GetFileNameWithoutExtension(SourcePath);
+            var signed = System.Text.RegularExpressions.Regex.Match(name, @"^(.*-signed)(?:-(\d{1,4}))?$");
+            return !signed.Success ? name + "-signed.pdf" : $"{signed.Groups[1].Value}-{(signed.Groups[2].Success ? int.Parse(signed.Groups[2].Value) + 1 : 2)}.pdf";
+        }
+    }
+
     /// <summary>Writes the changed PDF. Everything stays movable here, and a later save starts again from the original.</summary>
     public async Task SaveAsync(string path)
     {
@@ -238,6 +249,18 @@ public sealed class SigningSession : IDisposable
         _saved = state;
         OutputPath = path;
         Changed?.Invoke();
+    }
+
+    /// <summary>Writes a copy with all changes and a certificate signature over the whole of it. The session itself stays unsaved.</summary>
+    public async Task SignAsync(string path, SigningIdentity identity, SigningOptions options)
+    {
+        var bytes = await ComposeAsync();
+        await Task.Run(async () =>
+        {
+            using var composed = OpenComposed(bytes);
+            var signed = await composed.SignAsync(identity, options);
+            AtomicFile.Write(path, signed);
+        });
     }
 
     public void Dispose()
