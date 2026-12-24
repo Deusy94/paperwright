@@ -5,9 +5,11 @@ Add your signature once and reuse it on any document. It places a picture; it is
 
 [![Tests](https://github.com/Deusy94/paperwright/actions/workflows/tests.yml/badge.svg)](https://github.com/Deusy94/paperwright/actions/workflows/tests.yml)
 
+### [Download Paperwright for Windows and Linux](https://github.com/Deusy94/paperwright/releases)
+
 ## Install
 
-Download the file for your system from the [Releases page](https://github.com/Deusy94/paperwright/releases). Paperwright is still a preview, so keep a copy of important PDFs.
+[Download](https://github.com/Deusy94/paperwright/releases) the file for your system: it is under **Assets** of the newest version. Paperwright is still a preview, so keep a copy of important PDFs.
 
 - **Windows** 10 or 11: run `Paperwright-…-setup.exe`. It needs no administrator rights. The installer is not digitally signed, so Windows may warn you before it runs.
 - **Debian 12, Ubuntu 22.04, Mint 21 or newer**, 64-bit Intel or AMD: `sudo apt install ./paperwright_…_amd64.deb`
